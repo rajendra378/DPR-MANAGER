@@ -37,34 +37,28 @@ export function App() {
 
 function Diesel({ m }: { m: Masters }) {
   const [date, setDate] = useState(today), [day, setDay] = useState<DieselDay | null>(null);
-  const [machine, setMachine] = useState(m.machines[0]?.id || 0), [shift, setShift] = useState('MORNING'), [quantity, setQuantity] = useState('');
-  const [recorder, setRecorder] = useState(m.users[0]?.id || 0), [remarks, setRemarks] = useState(''), [delivery, setDelivery] = useState(''), [supplier, setSupplier] = useState('');
+  const [recorder] = useState(m.users[0]?.id || 0), [delivery, setDelivery] = useState(''), [supplier, setSupplier] = useState('');
   const [busy, setBusy] = useState(false), [loading, setLoading] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
-  const owner = m.companies.find(c => c.id === m.machines.find(v => v.id === machine)?.companyId);
   async function loadDiesel() {
     setLoading(true); setError('');
     try { setDay(await api<DieselDay>(`diesel?date=${date}`)); }
     catch (e) { setError((e as Error).message); }
     finally { setLoading(false); }
   }
-  async function save(e: FormEvent, restock: boolean) {
+  async function save(e: FormEvent) {
     e.preventDefault(); setBusy(true); setError(''); setMessage('');
     try {
-      if (restock) { await api('diesel/restocks', 'POST', { transactionDate: date, quantityLitres: Number(delivery), supplier, createdBy: recorder, remarks: null }); setDelivery(''); setSupplier(''); }
-      else { await api('diesel', 'POST', { issueDate: date, machineId: machine, shift: shift || null, quantityLitres: Number(quantity), issuedBy: recorder, remarks }); setQuantity(''); setRemarks(''); }
-      setMessage(restock ? 'Diesel delivery saved.' : 'Diesel issue saved.'); await loadDiesel();
+      await api('diesel/restocks', 'POST', { transactionDate: date, quantityLitres: Number(delivery), supplier, createdBy: recorder, remarks: null }); setDelivery(''); setSupplier('');
+      setMessage('Diesel delivery saved.'); await loadDiesel();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
-  return <div data-dirty={Boolean(quantity || delivery || remarks || supplier)}><section className="panel"><h2>Diesel register</h2><p>Select a date, then click Get to retrieve the inventory and vehicle totals.</p><div className="form-grid">
+  return <div data-dirty={Boolean(delivery || supplier)}><section className="panel"><h2>Diesel register</h2><p>Select a date, then click Get to retrieve the inventory and vehicle totals.</p><div className="form-grid">
     <label>Record date<input type="date" required value={date} disabled={busy} onChange={e => { if (e.target.value) { setDate(e.target.value); setDay(null); setMessage(''); } }} /></label><div className="filter-action"><button type="button" className="primary" disabled={busy || loading} onClick={() => void loadDiesel()}>{loading ? 'Loading...' : 'Get'}</button></div></div></section>
     {error && <p className="notice error" role="alert">{error} <button onClick={() => void loadDiesel()}>Reload records</button></p>}{message && <p className="notice" role="status">{message}</p>}
     <section className="stat-grid diesel-summary-grid">{[['Opening stock', day?.openingStockLitres], ['Morning', day?.morningLitres], ['Evening / Night', day?.nightLitres], ['Used diesel', day?.totalLitres], ['Available stock', day?.availableStockLitres]].map(([label, value]) => <article className="stat-card" key={String(label)}><span>{label}</span><strong>{value == null ? '—' : `${litres(Number(value))} L`}</strong></article>)}</section>
     {!!day?.unknownLitres && <p className="notice">Shift not specified: {litres(day.unknownLitres)} L (included in daily total).</p>}
-    <section className="panel"><h2>Issue diesel to a vehicle</h2><form onSubmit={e => void save(e, false)}><fieldset disabled={busy || loading}><div className="form-grid">
-      <label>Vehicle<select required value={machine || ''} onChange={e => setMachine(Number(e.target.value))}><Options items={m.machines.map(v => ({ ...v, name: `${v.name} — ${m.companies.find(c => c.id === v.companyId)?.name || ''}` }))} /></select></label><label>Company name<input readOnly value={owner?.name || ''} /></label>
-      <label>Shift<select value={shift} onChange={e => setShift(e.target.value)}><option value="">Not specified (source has daily quantity only)</option><Shifts /></select></label><label>Diesel quantity (litres)<input type="number" min="0.001" max={day?.availableStockLitres ?? undefined} step="0.001" required value={quantity} onChange={e => setQuantity(e.target.value)} /></label><label>Remarks<input value={remarks} onChange={e => setRemarks(e.target.value)} /></label></div><button className="primary" disabled={!machine || !recorder || !day}>Save diesel issue</button></fieldset></form></section>
     <section className="panel"><div className="section-heading"><h2>Vehicle-wise issues · {date}</h2><span>{day?.issues.length || 0} entries</span></div><div className="table-scroll"><table><thead><tr><th>Vehicle</th><th>Company name</th><th>Ownership</th><th>Shift</th><th>Litres</th><th>Remarks</th></tr></thead><tbody>{day?.issues.map(i => <tr key={i.id}><td>{i.machineName}</td><td>{i.companyName}</td><td>{i.companyType === 'OWN' ? 'Own' : 'External'}</td><td>{i.shift === 'MORNING' ? 'Morning' : i.shift === 'NIGHT' ? 'Evening / Night' : 'Not specified'}</td><td className="numeric">{litres(i.quantityLitres)}</td><td>{i.remarks || '—'}</td></tr>)}</tbody><tfoot><tr><th colSpan={4}>Daily total — all vehicles</th><th className="numeric">{day ? `${litres(day.totalLitres)} L` : '—'}</th><td /></tr></tfoot></table></div>{day?.issues.length === 0 && <p className="empty">No diesel issued on this date.</p>}</section>
-    <section className="panel"><h2>Record a diesel delivery</h2><form onSubmit={e => void save(e, true)}><fieldset disabled={busy || loading}><div className="form-grid"><label>Quantity (litres)<input type="number" min="0.001" step="0.001" required value={delivery} onChange={e => setDelivery(e.target.value)} /></label><label>Supplier<input maxLength={200} value={supplier} onChange={e => setSupplier(e.target.value)} /></label></div><p>Delivery date: {date}</p><button disabled={!recorder} className="primary">Save delivery</button></fieldset></form></section></div>;
+    <section className="panel"><h2>Record a diesel delivery</h2><form onSubmit={e => void save(e)}><fieldset disabled={busy || loading}><div className="form-grid"><label>Quantity (litres)<input type="number" min="0.001" step="0.001" required value={delivery} onChange={e => setDelivery(e.target.value)} /></label><label>Supplier<input maxLength={200} value={supplier} onChange={e => setSupplier(e.target.value)} /></label></div><p>Delivery date: {date}</p><button disabled={!recorder} className="primary">Save delivery</button></fieldset></form></section></div>;
 }
 
 function Setup({ m, refresh }: { m: Masters; refresh: () => Promise<void> }) {
