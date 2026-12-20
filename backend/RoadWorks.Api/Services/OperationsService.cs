@@ -327,8 +327,10 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
             """,ct,date);
         await using var command=Command(c,"SELECT COALESCE((SELECT total_litres FROM diesel_daily_totals WHERE issue_date=$1),0)",date);
         var total = Convert.ToDecimal(await command.ExecuteScalarAsync(ct));
+        await using var openingCommand=Command(c,"SELECT COALESCE((SELECT SUM(quantity_litres) FROM diesel_inventory WHERE transaction_date <= $1),0) - COALESCE((SELECT SUM(quantity_litres) FROM diesel_issues WHERE issue_date < $1),0)",date);
+        var opening = Convert.ToDecimal(await openingCommand.ExecuteScalarAsync(ct));
         await tx.CommitAsync(ct);
-        return new(date,total,issues.Where(x=>x.Shift=="MORNING").Sum(x=>x.QuantityLitres),issues.Where(x=>x.Shift=="NIGHT").Sum(x=>x.QuantityLitres),issues.Where(x=>x.Shift==null).Sum(x=>x.QuantityLitres),issues);
+        return new(date,total,issues.Where(x=>x.Shift=="MORNING").Sum(x=>x.QuantityLitres),issues.Where(x=>x.Shift=="NIGHT").Sum(x=>x.QuantityLitres),issues.Where(x=>x.Shift==null).Sum(x=>x.QuantityLitres),issues,opening,opening-total);
     }
 
     public async Task<DieselResponse> IssueDiesel(DieselRequest r,CancellationToken ct)

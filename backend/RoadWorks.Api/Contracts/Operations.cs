@@ -24,7 +24,7 @@ public sealed record DieselRequest(DateOnly IssueDate, long MachineId, string? S
 /// <summary>A diesel issue including its vehicle and owning company.</summary>
 public sealed record DieselResponse(long Id, DateOnly IssueDate, long MachineId, string MachineName, string CompanyName, string CompanyType, string? Shift, decimal QuantityLitres, long IssuedBy, string? Remarks);
 /// <summary>Persisted daily total with shift breakdown and all vehicle issues.</summary>
-public sealed record DieselDayResponse(DateOnly IssueDate, decimal TotalLitres, decimal MorningLitres, decimal NightLitres, decimal UnknownLitres, IReadOnlyList<DieselResponse> Issues);
+public sealed record DieselDayResponse(DateOnly IssueDate, decimal TotalLitres, decimal MorningLitres, decimal NightLitres, decimal UnknownLitres, IReadOnlyList<DieselResponse> Issues, decimal OpeningStockLitres, decimal AvailableStockLitres);
 /// <summary>An inventory delivery.</summary>
 public sealed record RestockRequest(DateOnly TransactionDate, decimal QuantityLitres, string? Supplier, long CreatedBy, string? Remarks);
 /// <summary>The current diesel stock.</summary>
