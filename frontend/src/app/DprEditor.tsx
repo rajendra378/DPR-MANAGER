@@ -78,6 +78,14 @@ export function Dpr({ m }: { m: Masters }) {
           {rows.map((r, i) => {
             if (company(r.machineId)?.type !== type) return null;
             const fullBreakdown = r.workStatus === 'BREAKDOWN';
+            if (fullBreakdown) return <tr key={i} className="breakdown-row"><td colSpan={11}><div className="breakdown-editor">
+              <div><strong>{m.machines.find(v => v.id === r.machineId)?.name || 'Vehicle'}</strong><small className="block">{company(r.machineId)?.name}</small></div>
+              <label>Status<select aria-label={`Work status ${i + 1}`} value={r.workStatus} onChange={e => updateWorkStatus(i, e.target.value)}><option value="WORKING">Working</option><option value="BREAKDOWN">Full breakdown</option><option value="NO_WORK">No work</option></select></label>
+              <label>Period<select aria-label={`Shift ${i + 1}`} value={r.shift} onChange={e => update(i, { shift: e.target.value })}><Shifts /></select></label>
+              <label>Working day<select aria-label={`Working day ${i + 1}`} value={r.workingDay ?? ''} onChange={e => update(i, { workingDay: numberOrNull(e.target.value) })}><option value="">Not recorded</option>{[0, 0.5, 1].map(v => <option key={v}>{v}</option>)}</select></label>
+              <label>Remarks / breakdown reason<textarea aria-label={`Remarks ${i + 1}`} required value={r.otherRemarks || ''} onChange={e => update(i, { otherRemarks: e.target.value || null })} /></label>
+              <button type="button" onClick={() => { setRows(rows.filter((_, n) => n !== i)); setDirty(true); }}>Remove entry</button>
+            </div></td></tr>;
             const total = r.startingReading === null || r.closingReading === null ? null : r.closingReading - r.startingReading;
             const unit = m.machines.find(v => v.id === r.machineId)?.type === 'KM' ? 'km' : 'hrs';
             const allocated = r.allocations.reduce((sum, a) => sum + a.quantity, 0);
