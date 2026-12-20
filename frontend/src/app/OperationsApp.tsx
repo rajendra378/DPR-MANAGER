@@ -19,13 +19,13 @@ export function App() {
     try { setMasters(await api<Masters>('masters')); } catch (e) { setError((e as Error).message); } finally { setLoading(false); }
   }
   useEffect(() => { void refresh(); }, []);
-  return <div className="app-shell"><aside className="sidebar"><div className="brand-mark">RW</div><div className="brand-copy"><strong>RoadWorks</strong><span>Fleet & DPR</span></div>
-    <nav aria-label="Main navigation">{['Daily DPR', 'Diesel', 'Setup', 'Stored DPRs'].map(item => <button key={item} title={item} className={`nav-item ${page === item ? 'active' : ''}`} onClick={() => {
+  return <div className="app-shell"><header className="site-header"><div className="site-brand"><div className="brand-mark">RW</div><div className="brand-copy"><strong>RoadWorks</strong><span>Fleet & DPR</span></div></div>
+    <nav className="main-navigation" aria-label="Main navigation">{['Daily DPR', 'Diesel', 'Setup', 'Stored DPRs'].map(item => <button key={item} title={item} className={`nav-item ${page === item ? 'active' : ''}`} onClick={() => {
       if (page === item) return;
       if (document.querySelector('[data-dirty="true"]') && !window.confirm('Leave this page and discard unsaved entries?')) return;
       setPage(item);
-    }}><span className="nav-dot" />{item}</button>)}</nav><div className="sidebar-footer">Daily operations</div></aside>
-    <main className="main-content"><header className="topbar"><div><p className="eyebrow">Construction operations</p><h1>{page}</h1></div><span className="user-pill">Fleet & diesel records</span></header>
+    }}><span className="nav-dot" />{item}</button>)}</nav><span className="user-pill site-user-pill">Fleet & diesel records</span></header>
+    <main className="main-content"><header className="topbar"><div><p className="eyebrow">Construction operations</p><h1>{page}</h1></div></header>
       {error && <div role="alert" className="notice error">{error} <button onClick={() => void refresh()}>Retry connection</button></div>}
       {loading ? <p role="status">Loading companies and vehicles…</p> : !error && <>
         {!masters.users.length && page !== 'Stored DPRs' && <div className="notice">Add a recorder in Setup before saving operational records.</div>}
