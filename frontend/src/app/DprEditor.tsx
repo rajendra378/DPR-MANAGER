@@ -16,6 +16,7 @@ export function Dpr({ m, onMastersChanged }: { m: Masters; onMastersChanged?: ()
   const [message, setMessage] = useState(''), [error, setError] = useState(''), [retry, setRetry] = useState(0);
   const [diesel, setDiesel] = useState<DieselDay | null>(null), [dieselError, setDieselError] = useState('');
   const [expandedLocations, setExpandedLocations] = useState<Record<number, number>>({});
+  const [expandedAllocations, setExpandedAllocations] = useState<Record<number, number>>({});
   const [companyForm, setCompanyForm] = useState<{ row: number; allocation: number } | null>(null);
   const [newCompanyName, setNewCompanyName] = useState('');
   const [newCompanyType, setNewCompanyType] = useState('EXTERNAL');
@@ -27,7 +28,7 @@ export function Dpr({ m, onMastersChanged }: { m: Masters; onMastersChanged?: ()
   const locationLabel = (location: { locationId: number | null; locationText: string | null }) => location.locationText || locations.find(l => l.id === location.locationId)?.name || 'Not recorded';
   useEffect(() => {
     const abort = new AbortController();
-    setRows([]); setRemarks(''); setStatus('DRAFT'); setLoaded(false); setDirty(false); setError(''); setMessage(''); setBusy(false); setExpandedLocations({});
+    setRows([]); setRemarks(''); setStatus('DRAFT'); setLoaded(false); setDirty(false); setError(''); setMessage(''); setBusy(false); setExpandedLocations({}); setExpandedAllocations({});
     if (!project) return () => abort.abort();
     setBusy(true);
     api<Report>(`dpr?projectId=${project}&date=${date}`, 'GET', undefined, abort.signal).then(r => {
@@ -62,6 +63,18 @@ export function Dpr({ m, onMastersChanged }: { m: Masters; onMastersChanged?: ()
     const next = current.filter((_, position) => position !== locationIndex);
     update(index, { locations: next });
     setExpandedLocations(previous => ({ ...previous, [index]: next.length ? Math.min(previous[index] ?? 0, next.length - 1) : -1 }));
+  };
+  const addAllocation = (index: number) => {
+    const current = rows[index]?.allocations ?? [];
+    update(index, { allocations: [...current, { companyId: m.companies[0]?.id || 0, quantity: 0, trips: null, shift: null, remarks: null }] });
+    setExpandedAllocations(previous => ({ ...previous, [index]: current.length }));
+  };
+  const removeAllocation = (index: number, allocationIndex: number) => {
+    const current = rows[index]?.allocations ?? [];
+    const next = current.filter((_, position) => position !== allocationIndex);
+    update(index, { allocations: next });
+    setExpandedAllocations(previous => ({ ...previous, [index]: next.length ? Math.min(previous[index] ?? 0, next.length - 1) : -1 }));
+    if (companyForm?.row === index && companyForm.allocation === allocationIndex) setCompanyForm(null);
   };
   async function createCompany(rowIndex: number, allocationIndex: number) {
     if (!newCompanyName.trim()) { setCompanyError('Enter a company name.'); return; }
@@ -118,6 +131,7 @@ export function Dpr({ m, onMastersChanged }: { m: Masters; onMastersChanged?: ()
             const allocated = r.allocations.reduce((sum, a) => sum + a.quantity, 0);
             const periodDiesel = r.shift === 'NIGHT' ? r.dieselNightLitres : r.dieselMorningLitres;
             const expandedLocation = expandedLocations[i] ?? (r.locations.length ? r.locations.length - 1 : -1);
+            const expandedAllocation = expandedAllocations[i] ?? (r.allocations.length ? r.allocations.length - 1 : -1);
             return <tr key={i}>
               <td><select aria-label={`Vehicle ${i + 1}`} required disabled={fullBreakdown} value={r.machineId} onChange={e => update(i, { machineId: Number(e.target.value) })}><Options items={m.machines.filter(v => company(v.id)?.type === type)} /></select><p>{company(r.machineId)?.name}</p></td>
               <td><label>Status<select aria-label={`Work status ${i + 1}`} value={r.workStatus} onChange={e => updateWorkStatus(i, e.target.value)}><option value="WORKING">Working</option><option value="BREAKDOWN">Full breakdown</option><option value="NO_WORK">No work</option></select></label><small>Full breakdown keeps only Period, Working day and Remarks editable.</small></td>
@@ -135,15 +149,15 @@ export function Dpr({ m, onMastersChanged }: { m: Masters; onMastersChanged?: ()
                 <label>Closing reading<input disabled={fullBreakdown} aria-label={`Closing reading ${i + 1}`} type="number" min={r.startingReading ?? 0} step="0.001" required={r.workStatus === 'WORKING'} value={r.closingReading ?? ''} onChange={e => update(i, { closingReading: numberOrNull(e.target.value) })} /></label><strong>{total === null ? 'Not recorded' : `${litres(total)} ${unit}`}</strong></td>
               <td><label>Working days<select aria-label={`Working day ${i + 1}`} value={r.workingDay ?? ''} onChange={e => update(i, { workingDay: numberOrNull(e.target.value) })}><option value="">Not recorded</option>{[0, 0.5, 1].map(v => <option key={v}>{v}</option>)}</select></label>
                 <label>Total trips<input disabled={fullBreakdown} aria-label={`Trips ${i + 1}`} type="number" min="0" step="1" value={r.totalTrips ?? ''} onChange={e => update(i, { totalTrips: numberOrNull(e.target.value) })} /></label></td>
-              <td className="work-details">{r.allocations.map((a, j) => <div className="entry-detail" key={j}><label>Company<select disabled={fullBreakdown} aria-label={`Allocation company ${i + 1}.${j + 1}`} required value={a.companyId || ''} onChange={e => update(i, { allocations: r.allocations.map((x, n) => n === j ? { ...x, companyId: Number(e.target.value) } : x) })}><Options items={m.companies} /></select></label>
+              <td className="work-details">{r.allocations.map((a, j) => expandedAllocation === j ? <div className="entry-detail" key={j}><label>Company<select disabled={fullBreakdown} aria-label={`Allocation company ${i + 1}.${j + 1}`} required value={a.companyId || ''} onChange={e => update(i, { allocations: r.allocations.map((x, n) => n === j ? { ...x, companyId: Number(e.target.value) } : x) })}><Options items={m.companies} /></select></label>
                   <button type="button" disabled={fullBreakdown} onClick={() => { setCompanyForm({ row: i, allocation: j }); setNewCompanyName(''); setCompanyError(''); }}>+ Add company</button>
                   {companyForm?.row === i && companyForm.allocation === j && <div className="inline-company-form"><label>New company name<input autoFocus maxLength={200} value={newCompanyName} onChange={e => setNewCompanyName(e.target.value)} /></label><label>Ownership<select value={newCompanyType} onChange={e => setNewCompanyType(e.target.value)}><option value="EXTERNAL">Other company</option><option value="OWN">Our own company</option></select></label><div><button type="button" className="primary" disabled={companyBusy} onClick={() => void createCompany(i, j)}>{companyBusy ? 'Saving...' : 'Save company'}</button><button type="button" disabled={companyBusy} onClick={() => setCompanyForm(null)}>Cancel</button></div>{companyError && <p className="notice error">{companyError}</p>}</div>}
                   <label>Allocated {unit}<input disabled={fullBreakdown} aria-label={`Allocation quantity ${i + 1}.${j + 1}`} type="number" min="0" step="0.001" required value={a.quantity} onChange={e => update(i, { allocations: r.allocations.map((x, n) => n === j ? { ...x, quantity: Number(e.target.value) } : x) })} /></label>
                   <label>Trips (optional)<input disabled={fullBreakdown} type="number" min="0" step="1" value={a.trips ?? ''} onChange={e => update(i, { allocations: r.allocations.map((x, n) => n === j ? { ...x, trips: numberOrNull(e.target.value) } : x) })} /></label>
                   <label>Shift<select disabled={fullBreakdown} value={a.shift || ''} onChange={e => update(i, { allocations: r.allocations.map((x, n) => n === j ? { ...x, shift: e.target.value || null } : x) })}><option value="">Not specified</option><Shifts /></select></label>
                   <label>Allocation notes<input disabled={fullBreakdown} value={a.remarks || ''} onChange={e => update(i, { allocations: r.allocations.map((x, n) => n === j ? { ...x, remarks: e.target.value || null } : x) })} /></label>
-                  <button type="button" disabled={fullBreakdown} onClick={() => update(i, { allocations: r.allocations.filter((_, n) => n !== j) })}>Remove allocation</button></div>)}
-                <button type="button" disabled={fullBreakdown || r.workStatus !== 'WORKING'} onClick={() => update(i, { allocations: [...r.allocations, { companyId: m.companies[0]?.id || 0, quantity: 0, trips: null, shift: null, remarks: null }] })}>+ Add allocation</button>
+                  <button type="button" disabled={fullBreakdown} onClick={() => removeAllocation(i, j)}>Remove allocation</button></div> : <button type="button" className="allocation-collapsed" key={j} onClick={() => setExpandedAllocations(previous => ({ ...previous, [i]: j }))}>{m.companies.find(companyRecord => companyRecord.id === a.companyId)?.name || 'Company not selected'} · {litres(a.quantity)} {unit}{a.trips === null ? '' : ` · ${a.trips} trips`} <span>Expand</span></button>)}
+                <button type="button" disabled={fullBreakdown || r.workStatus !== 'WORKING'} onClick={() => addAllocation(i)}>+ Add allocation</button>
                 {total !== null && <p>{litres(allocated)} {unit} allocated; {litres(total - allocated)} {unit} unallocated.</p>}</td>
             <td className="dpr-diesel-cell"><label>Diesel (L)<input disabled={fullBreakdown} aria-label={`Diesel ${i + 1}`} type="number" min="0" step="0.001" value={periodDiesel ?? ''} onChange={e => update(i, r.shift === 'NIGHT' ? { dieselNightLitres: numberOrNull(e.target.value) } : { dieselMorningLitres: numberOrNull(e.target.value) })} /></label>
               {r.dieselMorningLitres !== null || r.dieselNightLitres !== null ? <strong>Total: {litres((r.dieselMorningLitres ?? 0) + (r.dieselNightLitres ?? 0))} L</strong> : null}</td>

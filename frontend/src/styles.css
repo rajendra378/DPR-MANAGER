@@ -7,6 +7,7 @@ button { font: inherit; }
 .dpr-diesel-cell { min-width: 190px; }
 .breakdown-row td { background: #fff8ef; border: 1px solid #f0d4a8; }.breakdown-editor { display: grid; grid-template-columns: minmax(130px,1fr) minmax(150px,1fr) minmax(140px,1fr) minmax(130px,1fr) minmax(240px,2fr) auto; align-items: end; gap: 12px; }.breakdown-editor textarea { min-height: 48px; }
 .location-collapsed { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; padding: 10px; text-align: left; background: #f7fafc; border-color: #c7dae2; }.location-collapsed span { color: #176b74; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.allocation-collapsed { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; padding: 10px; text-align: left; background: #f7fafc; border-color: #c7dae2; }.allocation-collapsed span { color: #176b74; font-size: 11px; font-weight: 700; white-space: nowrap; }
 .inline-company-form { display: grid; gap: 8px; padding: 10px; margin: 8px 0; background: #edf8f6; border: 1px solid #b9deda; border-radius: 8px; }.inline-company-form > div { display: flex; gap: 8px; flex-wrap: wrap; }.inline-company-form .notice { margin: 0; }
 input, select, textarea { font: inherit; color: inherit; border: 1px solid #bdcedb; border-radius: 7px; padding: 9px 10px; background: white; width: 100%; min-width: 0; }
 label { display: grid; gap: 7px; font-size: 13px; font-weight: 600; }
