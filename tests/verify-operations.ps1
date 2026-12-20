@@ -69,6 +69,7 @@ try {
     $namedLocation=Api 'masters/locations' 'POST' @{name='36 BA';projectId=$project.id}
     Assert ($namedLocation.name -eq '36 BA') 'Named work locations are supported'
     $user=Api 'masters/recorders' 'POST' @{name='Test Recorder'}
+    $staff=Api 'masters/persons' 'POST' @{name='General Staff';type='OTHER'}
     $masters=Api 'masters'
     Assert ($masters.machines.Count -eq 2 -and $masters.users.Count -eq 1) 'Master setup persists own and external vehicles and recorder'
     Reject 'masters/machines' 'POST' @{name='Bad';type='HOURS';companyId=999999} 400 'Invalid vehicle company rejected'
@@ -232,11 +233,11 @@ try {
     Api 'dpr' 'PUT' $photo | Out-Null
     Assert ((Api "dpr?projectId=$($photoProject.id)&date=2026-12-18").rows[5].workStatus -eq 'NO_WORK') 'No-work status persists without fabricated readings'
     # Per-vehicle DPR fuel: stored as Morning + Evening/Night + computed total and synchronized to diesel issues.
-    $fuelRow=@{machineId=$vehicle.id;shift='DAILY';workingDay=1;totalTrips=1;issue=$false;companyId=$own.id;locationId=$location.id;workDescription='Fuel test work';startingReading=200;closingReading=205;workStatus='WORKING';locations=@(@{locationId=$location.id;side='LHS'});allocations=@();dieselMorningLitres=2;dieselNightLitres=3}
+    $fuelRow=@{machineId=$vehicle.id;shift='DAILY';workingDay=1;totalTrips=1;issue=$false;personId=$staff.id;companyId=$own.id;locationId=$location.id;workDescription='Fuel test work';startingReading=200;closingReading=205;workStatus='WORKING';locations=@(@{locationId=$location.id;side='LHS'});allocations=@();dieselMorningLitres=2;dieselNightLitres=3}
     $fuelReport=@{reportDate='2026-12-23';projectId=$project.id;preparedBy=$user.id;remarks='DPR vehicle fuel test';rows=@($fuelRow)}
     $fuelSaved=Api 'dpr' 'PUT' $fuelReport
     $fuelLoaded=Api "dpr?projectId=$($project.id)&date=2026-12-23"
-    Assert ($fuelLoaded.rows[0].dieselMorningLitres -eq 2 -and $fuelLoaded.rows[0].dieselNightLitres -eq 3 -and $fuelLoaded.rows[0].dieselTotalLitres -eq 5) 'DPR stores Morning, Evening/Night and computed total per vehicle'
+    Assert ($fuelLoaded.rows[0].dieselMorningLitres -eq 2 -and $fuelLoaded.rows[0].dieselNightLitres -eq 3 -and $fuelLoaded.rows[0].dieselTotalLitres -eq 5 -and $fuelLoaded.rows[0].personId -eq $staff.id) 'DPR stores period fuel and a generic staff person per vehicle'
     $fuelDay=Api 'diesel?date=2026-12-23'
     Assert ($fuelDay.totalLitres -eq 5 -and $fuelDay.morningLitres -eq 2 -and $fuelDay.nightLitres -eq 3 -and ($fuelDay.issues | Where-Object remarks -eq 'Daily DPR vehicle fuel').Count -eq 2) 'DPR fuel appears in diesel totals as two linked shift issues'
     $fuelRow.dieselMorningLitres=4;$fuelRow.dieselNightLitres=1

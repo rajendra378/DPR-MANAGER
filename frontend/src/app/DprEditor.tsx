@@ -50,7 +50,7 @@ export function Dpr({ m, onMastersChanged }: { m: Masters; onMastersChanged?: ()
   const canChange = () => !dirty || window.confirm('Discard unsaved DPR changes?');
   const update = (index: number, change: Partial<Row>) => { setRows(previous => previous.map((r, i) => i === index ? { ...r, ...change } : r)); setDirty(true); setMessage(''); };
   const updateWorkStatus = (index: number, workStatus: string) => update(index, workStatus === 'BREAKDOWN'
-    ? { workStatus, locations: [], workDescription: null, startingReading: null, closingReading: null, totalTrips: null, companyId: null, allocations: [], engineerId: null, supervisorId: null, issue: false, issueDescription: null, dieselMorningLitres: null, dieselNightLitres: null }
+    ? { workStatus, locations: [], workDescription: null, startingReading: null, closingReading: null, totalTrips: null, companyId: null, allocations: [], personId: null, engineerId: null, supervisorId: null, issue: false, issueDescription: null, dieselMorningLitres: null, dieselNightLitres: null }
     : { workStatus });
   const addLocation = (index: number) => {
     const current = rows[index]?.locations ?? [];
@@ -75,7 +75,7 @@ export function Dpr({ m, onMastersChanged }: { m: Masters; onMastersChanged?: ()
   }
   function add(type: string) {
     const v = m.machines.find(v => company(v.id)?.type === type); if (!v) return;
-    setRows([...rows, { machineId: v.id, shift: 'MORNING', workingDay: null, totalTrips: null, issue: false, issueDescription: null, otherRemarks: null, engineerId: null, supervisorId: null, companyId: null, locationId: null, endLocationId: null, workDescription: '', startingReading: null, closingReading: null, workStatus: 'WORKING', locations: [], allocations: [], dieselMorningLitres: null, dieselNightLitres: null, dieselTotalLitres: null }]);
+    setRows([...rows, { machineId: v.id, shift: 'MORNING', workingDay: null, totalTrips: null, issue: false, issueDescription: null, otherRemarks: null, engineerId: null, supervisorId: null, personId: null, companyId: null, locationId: null, endLocationId: null, workDescription: '', startingReading: null, closingReading: null, workStatus: 'WORKING', locations: [], allocations: [], dieselMorningLitres: null, dieselNightLitres: null, dieselTotalLitres: null }]);
     setDirty(true); setMessage('');
   }
   async function save(e: FormEvent) {
@@ -101,11 +101,11 @@ export function Dpr({ m, onMastersChanged }: { m: Masters; onMastersChanged?: ()
       {['OWN', 'EXTERNAL'].map(type => <section className="panel" key={type}>
         <div className="section-heading"><h2>{type === 'OWN' ? 'Our own vehicles' : 'Other companies’ vehicles'}</h2><button type="button" onClick={() => add(type)} disabled={!m.machines.some(v => company(v.id)?.type === type)}>+ Add vehicle entry</button></div>
         <datalist id={`dpr-locations-${project}`}>{locations.map(location => <option key={location.id} value={location.name} />)}</datalist>
-        <div className="table-scroll"><table className="dpr-table"><thead><tr>{['Vehicle / Owner', 'Status', 'Period', 'Locations / Sections', 'Work description', 'S.R / C.R / Total', 'Days / Trips', 'Company allocations', 'Diesel (L) / Total', 'People / Remarks', ''].map((h, i) => <th key={i}>{h}</th>)}</tr></thead><tbody>
+        <div className="table-scroll"><table className="dpr-table"><thead><tr>{['Vehicle / Owner', 'Status', 'Period', 'Locations / Sections', 'Work description', 'S.R / C.R / Total', 'Days / Trips', 'Company allocations', 'Diesel (L) / Total', 'People', 'Remarks', ''].map((h, i) => <th key={i}>{h}</th>)}</tr></thead><tbody>
           {rows.map((r, i) => {
             if (company(r.machineId)?.type !== type) return null;
             const fullBreakdown = r.workStatus === 'BREAKDOWN';
-            if (fullBreakdown) return <tr key={i} className="breakdown-row"><td colSpan={11}><div className="breakdown-editor">
+            if (fullBreakdown) return <tr key={i} className="breakdown-row"><td colSpan={12}><div className="breakdown-editor">
               <div><strong>{m.machines.find(v => v.id === r.machineId)?.name || 'Vehicle'}</strong><small className="block">{company(r.machineId)?.name}</small></div>
               <label>Status<select aria-label={`Work status ${i + 1}`} value={r.workStatus} onChange={e => updateWorkStatus(i, e.target.value)}><option value="WORKING">Working</option><option value="BREAKDOWN">Full breakdown</option><option value="NO_WORK">No work</option></select></label>
               <label>Period<select aria-label={`Shift ${i + 1}`} value={r.shift} onChange={e => update(i, { shift: e.target.value })}><Shifts /></select></label>
@@ -147,11 +147,8 @@ export function Dpr({ m, onMastersChanged }: { m: Masters; onMastersChanged?: ()
                 {total !== null && <p>{litres(allocated)} {unit} allocated; {litres(total - allocated)} {unit} unallocated.</p>}</td>
             <td className="dpr-diesel-cell"><label>Diesel (L)<input disabled={fullBreakdown} aria-label={`Diesel ${i + 1}`} type="number" min="0" step="0.001" value={periodDiesel ?? ''} onChange={e => update(i, r.shift === 'NIGHT' ? { dieselNightLitres: numberOrNull(e.target.value) } : { dieselMorningLitres: numberOrNull(e.target.value) })} /></label>
               {r.dieselMorningLitres !== null || r.dieselNightLitres !== null ? <strong>Total: {litres((r.dieselMorningLitres ?? 0) + (r.dieselNightLitres ?? 0))} L</strong> : null}</td>
-              <td><label>Engineer<select disabled={fullBreakdown} value={r.engineerId || ''} onChange={e => update(i, { engineerId: numberOrNull(e.target.value) })}><Options items={m.persons.filter(p => p.type === 'ENGINEER')} /></select></label>
-                <label>Supervisor<select disabled={fullBreakdown} value={r.supervisorId || ''} onChange={e => update(i, { supervisorId: numberOrNull(e.target.value) })}><Options items={m.persons.filter(p => p.type === 'SUPERVISOR')} /></select></label>
-                <label className="inline"><input disabled={fullBreakdown} type="checkbox" checked={r.issue} onChange={e => update(i, { issue: e.target.checked })} />Issue</label>
-                <label>Issue details<input disabled={fullBreakdown} required={r.issue} maxLength={4000} value={r.issueDescription || ''} onChange={e => update(i, { issueDescription: e.target.value || null })} /></label>
-                <label>Remarks / BD or no-work reason<textarea aria-label={`Remarks ${i + 1}`} required={r.workStatus !== 'WORKING' && !r.issueDescription} maxLength={4000} value={r.otherRemarks || ''} onChange={e => update(i, { otherRemarks: e.target.value || null })} /></label></td>
+              <td><label>People<select disabled={fullBreakdown} aria-label={`People ${i + 1}`} value={r.personId || ''} onChange={e => update(i, { personId: numberOrNull(e.target.value) })}><Options items={m.persons} /></select></label></td>
+              <td><label>Remarks<textarea aria-label={`Remarks ${i + 1}`} required={r.workStatus !== 'WORKING'} maxLength={4000} value={r.otherRemarks || ''} onChange={e => update(i, { otherRemarks: e.target.value || null })} /></label></td>
               <td><button type="button" onClick={() => { setRows(rows.filter((_, n) => n !== i)); setDirty(true); }}>Remove entry</button></td>
             </tr>;
           })}

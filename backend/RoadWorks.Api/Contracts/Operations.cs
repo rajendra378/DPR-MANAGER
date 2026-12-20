@@ -14,7 +14,7 @@ public sealed record WorkAllocation(long CompanyId, decimal Quantity, int? Trips
 public sealed record DprRow(long MachineId, string Shift, decimal? WorkingDay, int? TotalTrips, bool Issue, string? IssueDescription,
     string? OtherRemarks, long? EngineerId, long? SupervisorId, long? CompanyId, long? LocationId, string? WorkDescription, decimal? StartingReading, decimal? ClosingReading, long? EndLocationId = null,
     string WorkStatus = "WORKING", IReadOnlyList<WorkLocation>? Locations = null, IReadOnlyList<WorkAllocation>? Allocations = null,
-    decimal? DieselMorningLitres = null, decimal? DieselNightLitres = null, decimal? DieselTotalLitres = null);
+    decimal? DieselMorningLitres = null, decimal? DieselNightLitres = null, decimal? DieselTotalLitres = null, long? PersonId = null);
 /// <summary>A complete daily report to create or replace while in draft.</summary>
 public sealed record SaveDprRequest(DateOnly ReportDate, long ProjectId, long PreparedBy, string? Remarks, IReadOnlyList<DprRow> Rows);
 /// <summary>A saved daily report.</summary>

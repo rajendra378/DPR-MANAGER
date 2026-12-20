@@ -71,7 +71,7 @@ function SavedReport({ id, onClose }: { id: number; onClose: () => void }) {
     {['OWN', 'EXTERNAL'].map(type => {
       const rows = report.rows.filter(r => owner(r.machineId)?.type === type);
       return <section key={type} className="stored-fleet"><h3>{type === 'OWN' ? 'Our own vehicles' : 'Other companies’ vehicles'}</h3>
-        {!rows.length ? <p>No entries in this group.</p> : <div className="table-scroll"><table className="saved-work-table"><thead><tr>{['Vehicle / Company', 'Period / Status', 'Locations / Sections', 'Work description', 'S.R', 'C.R', 'Total', 'Working days / Trips', 'Diesel (Morning / Evening / Total)', 'Company allocations', 'People / Issues / Remarks'].map(h => <th key={h}>{h}</th>)}</tr></thead><tbody>{rows.map((r, i) => {
+        {!rows.length ? <p>No entries in this group.</p> : <div className="table-scroll"><table className="saved-work-table"><thead><tr>{['Vehicle / Company', 'Period / Status', 'Locations / Sections', 'Work description', 'S.R', 'C.R', 'Total', 'Working days / Trips', 'Diesel (Morning / Evening / Total)', 'Company allocations', 'People', 'Remarks'].map(h => <th key={h}>{h}</th>)}</tr></thead><tbody>{rows.map((r, i) => {
           const unit = machines.find(m => m.id === r.machineId)?.type === 'KM' ? 'km' : 'hrs';
           const total = r.startingReading === null || r.closingReading === null ? null : r.closingReading - r.startingReading;
           return <tr key={i}><td><strong>{name(machines, r.machineId)}</strong><p>{owner(r.machineId)?.name}</p></td><td>{shiftLabel(r.shift)}<p>{r.workStatus === 'BREAKDOWN' ? 'Breakdown (BD)' : r.workStatus === 'NO_WORK' ? 'No work' : 'Working'}</p></td>
@@ -80,7 +80,7 @@ function SavedReport({ id, onClose }: { id: number; onClose: () => void }) {
             <td>Days: {r.workingDay ?? 'Not recorded'}<p>Trips: {r.totalTrips ?? 'Not recorded'}</p></td>
             <td className="numeric">Morning: {r.dieselMorningLitres === null ? 'Not recorded' : `${litres(r.dieselMorningLitres)} L`}<br />Evening: {r.dieselNightLitres === null ? 'Not recorded' : `${litres(r.dieselNightLitres)} L`}<br /><strong>Total: {r.dieselTotalLitres === null ? 'Not recorded' : `${litres(r.dieselTotalLitres)} L`}</strong></td>
             <td>{r.allocations.length ? <ul className="stored-details-list">{r.allocations.map((a, j) => <li key={j}><strong>{name(companies, a.companyId)}</strong>: {litres(a.quantity)} {unit}<small className="block">Trips: {a.trips ?? 'Not recorded'} · {shiftLabel(a.shift)}</small>{a.remarks && <p className="preserve-text">{a.remarks}</p>}</li>)}</ul> : 'No allocations recorded'}{total !== null && <p>Unallocated: {litres(total - r.allocations.reduce((sum, a) => sum + a.quantity, 0))} {unit}</p>}</td>
-            <td><p>Engineer: {name(persons, r.engineerId)}</p><p>Supervisor: {name(persons, r.supervisorId)}</p><p>Issue: {r.issue ? 'Yes' : 'No'}{r.issueDescription ? ` — ${r.issueDescription}` : ''}</p><p className="preserve-text">{r.otherRemarks || 'No remarks'}</p></td></tr>;
+            <td>{name(persons, r.personId)}</td><td className="preserve-text">{r.otherRemarks || 'No remarks'}</td></tr>;
         })}</tbody></table></div>}
       </section>;
     })}

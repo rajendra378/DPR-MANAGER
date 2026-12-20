@@ -49,7 +49,7 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
         var machines=await Query<Lookup>(c,"SELECT m.machine_id id,m.machine_name_or_number name,m.measurement_type type,d.company_id companyId FROM machine_daily_summaries d JOIN machines m USING(machine_id) WHERE d.report_id=$1 ORDER BY m.machine_id",ct,id);
         var companyIds=machines.Select(m=>m.CompanyId).Concat(report.Rows.Select(r=>r.CompanyId)).Concat(report.Rows.SelectMany(r=>r.Allocations ?? []).Select(a=>(long?)a.CompanyId)).Where(x=>x.HasValue).Select(x=>x!.Value).Distinct().ToArray();
         var locationIds=report.Rows.SelectMany(r=>r.Locations ?? []).SelectMany(l=>new long?[]{l.LocationId,l.EndLocationId}).Where(x=>x.HasValue).Select(x=>x!.Value).Distinct().ToArray();
-        var personIds=report.Rows.SelectMany(r=>new[]{r.EngineerId,r.SupervisorId}).Where(x=>x.HasValue).Select(x=>x!.Value).Distinct().ToArray();
+        var personIds=report.Rows.SelectMany(r=>new[]{r.PersonId,r.EngineerId,r.SupervisorId}).Where(x=>x.HasValue).Select(x=>x!.Value).Distinct().ToArray();
         var companies=await Query<Lookup>(c,"SELECT company_id id,company_name name,company_type type FROM companies WHERE company_id=ANY($1)",ct,companyIds);
         var locations=await Query<Lookup>(c,"SELECT location_id id,location_name name,project_id projectId FROM locations WHERE location_id=ANY($1)",ct,locationIds);
         var persons=await Query<Lookup>(c,"SELECT person_id id,person_name name,role type FROM persons WHERE person_id=ANY($1)",ct,personIds);
@@ -136,7 +136,7 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
                 id = await Id(c, "INSERT INTO users(username,password_hash,role) VALUES($1,'!LOGIN_DISABLED','OPERATOR') RETURNING user_id", ct, r.Name.Trim());
                 break;
             case "persons":
-                Require(r.Type is "ENGINEER" or "SUPERVISOR", "Select Engineer or Supervisor.");
+                Require(r.Type is "ENGINEER" or "SUPERVISOR" or "OPERATOR" or "OTHER", "Select a valid staff role.");
                 id = await Id(c, "INSERT INTO persons(person_name,role) VALUES($1,$2) RETURNING person_id", ct, r.Name.Trim(), r.Type);
                 break;
             default: throw new ArgumentException("Unknown master record type.");
@@ -156,7 +156,7 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
         var header = headers[0];
         var rows = await Query<DprRow>(c, """
             SELECT s.machine_id machineId,s.shift,s.working_day workingDay,s.total_trips totalTrips,s.issue,
-                s.issue_description issueDescription,s.other_remarks otherRemarks,s.engineer_id engineerId,s.supervisor_id supervisorId,
+                s.issue_description issueDescription,s.other_remarks otherRemarks,COALESCE(s.person_id,s.engineer_id,s.supervisor_id) personId,s.engineer_id engineerId,s.supervisor_id supervisorId,
                 e.company_id companyId,e.location_id locationId,e.end_location_id endLocationId,e.work_description workDescription,e.starting_reading startingReading,e.closing_reading closingReading,e.work_status workStatus,
                 vd.morning_litres dieselMorningLitres,vd.night_litres dieselNightLitres,vd.total_litres dieselTotalLitres,
                 COALESCE((SELECT json_agg(json_build_object('locationId',wl.location_id,'endLocationId',wl.end_location_id,
@@ -279,10 +279,12 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
                 var s=shift.First();
                 foreach (var person in new[]{s.EngineerId,s.SupervisorId}.Where(x=>x.HasValue))
                     Require(await Id(c,"SELECT count(*) FROM persons WHERE person_id=$1 AND active",ct,person)==1,"Select an active engineer/supervisor.");
+                if (s.PersonId is long personId)
+                    Require(await Id(c,"SELECT count(*) FROM persons WHERE person_id=$1 AND active",ct,personId)==1,"Select an active staff person.");
                 var summary = await Id(c,"""
-                    INSERT INTO machine_shift_summaries(daily_summary_id,machine_id,report_date,shift,working_day,total_trips,issue,issue_description,other_remarks,engineer_id,supervisor_id)
-                    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING summary_id
-                    """,ct,day,machine.Key,r.ReportDate,s.Shift,s.WorkingDay,s.TotalTrips,s.Issue,s.Issue?s.IssueDescription:null,s.OtherRemarks ?? (s.WorkStatus!="WORKING"?s.IssueDescription:null),s.EngineerId,s.SupervisorId);
+                    INSERT INTO machine_shift_summaries(daily_summary_id,machine_id,report_date,shift,working_day,total_trips,issue,issue_description,other_remarks,person_id,engineer_id,supervisor_id)
+                    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING summary_id
+                    """,ct,day,machine.Key,r.ReportDate,s.Shift,s.WorkingDay,s.TotalTrips,s.Issue,s.Issue?s.IssueDescription:null,s.OtherRemarks ?? (s.WorkStatus!="WORKING"?s.IssueDescription:null),s.PersonId,s.EngineerId,s.SupervisorId);
                 foreach(var work in shift)
                 {
                     var locations=WorkLocations(work);

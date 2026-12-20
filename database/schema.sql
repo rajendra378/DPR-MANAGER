@@ -131,6 +131,7 @@ CREATE TABLE IF NOT EXISTS machine_shift_summaries (
     issue BOOLEAN NOT NULL DEFAULT FALSE,
     issue_description TEXT,
     other_remarks TEXT,
+    person_id BIGINT REFERENCES persons(person_id),
     engineer_id BIGINT REFERENCES persons(person_id),
     supervisor_id BIGINT REFERENCES persons(person_id),
     UNIQUE (daily_summary_id, shift),
