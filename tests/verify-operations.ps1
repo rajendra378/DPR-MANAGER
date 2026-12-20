@@ -135,6 +135,8 @@ try {
     Api 'diesel' 'POST' $issue | Out-Null
     $day=Api "diesel?date=$date"
     Assert ($day.totalLitres -eq 35.375 -and $day.morningLitres -eq 20.125 -and $day.nightLitres -eq 15.250) 'Daily total and morning/night breakdown include both fleets'
+    $rangeSummary=Api "diesel/range?fromDate=$date&toDate=$nextDate"
+    Assert ($rangeSummary.openingStockLitres -eq 100 -and $rangeSummary.morningLitres -eq 20.125 -and $rangeSummary.nightLitres -eq 20.250 -and $rangeSummary.usedDieselLitres -eq 40.375 -and $rangeSummary.availableStockLitres -eq 59.625 -and $rangeSummary.days.Count -eq 2) 'Diesel range summary aggregates opening stock, shifts, used and available stock'
     Assert ($day.issues[1].companyName -eq 'Test External') 'Diesel register shows owning company'
     Assert ((Api "diesel?date=$nextDate").totalLitres -eq 5) 'Daily totals separate dates'
     Assert ((Api 'diesel/stock').currentStockLitres -eq 59.625) 'Inventory subtracts all diesel issues'

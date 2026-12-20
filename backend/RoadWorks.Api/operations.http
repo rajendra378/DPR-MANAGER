@@ -12,6 +12,12 @@ GET {{baseUrl}}/api/dpr/records/1
 ### Unknown stored report returns 404
 GET {{baseUrl}}/api/dpr/records/999999
 
+### Diesel summary for one date
+GET {{baseUrl}}/api/diesel/range?fromDate=2026-12-20&toDate=2026-12-20
+
+### Diesel summary for an inclusive date range
+GET {{baseUrl}}/api/diesel/range?fromDate=2026-12-20&toDate=2026-12-25
+
 ### All entry selections
 GET {{baseUrl}}/api/masters
 

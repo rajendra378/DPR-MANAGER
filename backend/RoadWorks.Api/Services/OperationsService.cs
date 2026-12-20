@@ -11,6 +11,7 @@ public interface IOperationsService
     Task<DprResponse?> GetDpr(long projectId, DateOnly date, CancellationToken ct);
     Task<DprResponse> SaveDpr(SaveDprRequest request, CancellationToken ct);
     Task<DieselDayResponse> DieselDay(DateOnly date, CancellationToken ct);
+    Task<DieselRangeResponse> DieselRange(DateOnly fromDate, DateOnly toDate, CancellationToken ct);
     Task<DieselResponse> IssueDiesel(DieselRequest request, CancellationToken ct);
     Task<StockResponse> Stock(CancellationToken ct);
     Task<long> Restock(RestockRequest request, CancellationToken ct);
@@ -331,6 +332,34 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
         var opening = Convert.ToDecimal(await openingCommand.ExecuteScalarAsync(ct));
         await tx.CommitAsync(ct);
         return new(date,total,issues.Where(x=>x.Shift=="MORNING").Sum(x=>x.QuantityLitres),issues.Where(x=>x.Shift=="NIGHT").Sum(x=>x.QuantityLitres),issues.Where(x=>x.Shift==null).Sum(x=>x.QuantityLitres),issues,opening,opening-total);
+    }
+
+    public async Task<DieselRangeResponse> DieselRange(DateOnly fromDate, DateOnly toDate, CancellationToken ct)
+    {
+        Require(fromDate != default && toDate != default, "Select both diesel dates.");
+        Require(toDate >= fromDate, "To date cannot be before From date.");
+        Require(toDate.DayNumber - fromDate.DayNumber <= 366, "Diesel range cannot exceed 367 days.");
+        await using var c = await source.OpenConnectionAsync(ct);
+        await using var tx = await c.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
+        var days = await Query<DieselRangeDay>(c, """
+            SELECT d.issue_date issueDate,
+                COALESCE(SUM(d.quantity_litres) FILTER (WHERE d.shift='MORNING'),0) morningLitres,
+                COALESCE(SUM(d.quantity_litres) FILTER (WHERE d.shift='NIGHT'),0) nightLitres,
+                COALESCE(SUM(d.quantity_litres) FILTER (WHERE d.shift IS NULL),0) unknownLitres,
+                COALESCE(SUM(d.quantity_litres),0) usedDieselLitres
+            FROM diesel_issues d
+            WHERE d.issue_date BETWEEN $1 AND $2
+            GROUP BY d.issue_date
+            ORDER BY d.issue_date
+            """, ct, fromDate, toDate);
+        await using var openingCommand = Command(c, "SELECT COALESCE((SELECT SUM(quantity_litres) FROM diesel_inventory WHERE transaction_date <= $1),0) - COALESCE((SELECT SUM(quantity_litres) FROM diesel_issues WHERE issue_date < $1),0)", fromDate);
+        var opening = Convert.ToDecimal(await openingCommand.ExecuteScalarAsync(ct));
+        await tx.CommitAsync(ct);
+        var morning = days.Sum(day => day.MorningLitres);
+        var night = days.Sum(day => day.NightLitres);
+        var unknown = days.Sum(day => day.UnknownLitres);
+        var used = days.Sum(day => day.UsedDieselLitres);
+        return new(fromDate, toDate, opening, morning, night, unknown, used, opening - used, days);
     }
 
     public async Task<DieselResponse> IssueDiesel(DieselRequest r,CancellationToken ct)

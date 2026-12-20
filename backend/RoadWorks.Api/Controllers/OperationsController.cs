@@ -46,6 +46,11 @@ public sealed class OperationsController(IOperationsService service) : Controlle
     [EndpointSummary("Read daily diesel issues and persisted total with shift breakdown")]
     public async Task<ActionResult<DieselDayResponse>> Diesel(DateOnly date,CancellationToken ct) => Ok(await service.DieselDay(date,ct));
 
+    [HttpGet("diesel/range")]
+    [EndpointSummary("Read diesel inventory and issue totals for one day or an inclusive date range")]
+    public async Task<ActionResult<DieselRangeResponse>> DieselRange(DateOnly fromDate, DateOnly toDate, CancellationToken ct)
+        => Ok(await service.DieselRange(fromDate, toDate, ct));
+
     [HttpPost("diesel")]
     [EndpointSummary("Record diesel issued to a vehicle in a morning or night shift")]
     public async Task<ActionResult<DieselResponse>> Issue(DieselRequest request,CancellationToken ct)
