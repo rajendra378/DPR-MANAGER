@@ -25,7 +25,7 @@ export function Dpr({ m }: { m: Masters }) {
     if (!project) return () => abort.abort();
     setBusy(true);
     api<Report>(`dpr?projectId=${project}&date=${date}`, 'GET', undefined, abort.signal).then(r => {
-      setRows(r.rows); setRemarks(r.remarks || ''); setRecorder(r.preparedBy); setStatus(r.status); setLoaded(true); setMessage('Saved DPR loaded.');
+      setRows(r.rows.map(row => ({ ...row, shift: row.shift === 'NIGHT' ? 'NIGHT' : 'MORNING' }))); setRemarks(r.remarks || ''); setRecorder(r.preparedBy); setStatus(r.status); setLoaded(true); setMessage('Saved DPR loaded.');
     }).catch(e => {
       if (abort.signal.aborted) return;
       if (e instanceof ApiError && e.status === 404) { setLoaded(true); setMessage('New DPR - add vehicles below.'); } else setError(e.message);
@@ -45,7 +45,7 @@ export function Dpr({ m }: { m: Masters }) {
   const update = (index: number, change: Partial<Row>) => { setRows(previous => previous.map((r, i) => i === index ? { ...r, ...change } : r)); setDirty(true); setMessage(''); };
   function add(type: string) {
     const v = m.machines.find(v => company(v.id)?.type === type); if (!v) return;
-    setRows([...rows, { machineId: v.id, shift: 'DAILY', workingDay: null, totalTrips: null, issue: false, issueDescription: null, otherRemarks: null, engineerId: null, supervisorId: null, companyId: null, locationId: null, endLocationId: null, workDescription: '', startingReading: null, closingReading: null, workStatus: 'WORKING', locations: [], allocations: [], dieselMorningLitres: null, dieselNightLitres: null, dieselTotalLitres: null }]);
+    setRows([...rows, { machineId: v.id, shift: 'MORNING', workingDay: null, totalTrips: null, issue: false, issueDescription: null, otherRemarks: null, engineerId: null, supervisorId: null, companyId: null, locationId: null, endLocationId: null, workDescription: '', startingReading: null, closingReading: null, workStatus: 'WORKING', locations: [], allocations: [], dieselMorningLitres: null, dieselNightLitres: null, dieselTotalLitres: null }]);
     setDirty(true); setMessage('');
   }
   async function save(e: FormEvent) {
@@ -60,7 +60,7 @@ export function Dpr({ m }: { m: Masters }) {
       <div className="form-grid"><label>Report date<input type="date" required value={date} disabled={busy} onChange={e => { if (e.target.value && canChange()) setDate(e.target.value); }} /></label>
         <label>Project<select required value={project || ''} disabled={busy} onChange={e => { if (canChange()) setProject(Number(e.target.value)); }}><Options items={m.projects} /></select></label>
         <label>Prepared by<select required value={recorder || ''} disabled={busy || status !== 'DRAFT'} onChange={e => { setRecorder(Number(e.target.value)); setDirty(true); }}><Options items={m.users} /></select></label></div>
-      <p>Use Whole day for combined readings; use separate Morning/Night entries only when their readings are known. Blank days/trips mean not recorded.</p>
+      <p>Enter each vehicle under the Morning or Evening/Night shift. Blank days/trips mean not recorded.</p>
       <p>Locations are dynamic: type the current chainage or place directly. Setup locations are only suggestions; they are not required.</p>
     </section>
     {error && <p className="notice error" role="alert">{error} {!loaded && <button type="button" onClick={() => setRetry(r => r + 1)}>Retry</button>}</p>}
@@ -79,7 +79,7 @@ export function Dpr({ m }: { m: Masters }) {
             const allocated = r.allocations.reduce((sum, a) => sum + a.quantity, 0);
             return <tr key={i}>
               <td><select aria-label={`Vehicle ${i + 1}`} required value={r.machineId} onChange={e => update(i, { machineId: Number(e.target.value) })}><Options items={m.machines.filter(v => company(v.id)?.type === type)} /></select><p>{company(r.machineId)?.name}</p></td>
-              <td><label>Period<select aria-label={`Shift ${i + 1}`} value={r.shift} onChange={e => update(i, { shift: e.target.value })}><option value="DAILY">Whole day (combined)</option><Shifts /></select></label>
+              <td><label>Period<select aria-label={`Shift ${i + 1}`} value={r.shift} onChange={e => update(i, { shift: e.target.value })}><Shifts /></select></label>
                 <label>Status<select aria-label={`Work status ${i + 1}`} value={r.workStatus} onChange={e => update(i, { workStatus: e.target.value })}><option value="WORKING">Working</option><option value="BREAKDOWN">Breakdown (BD)</option><option value="NO_WORK">No work</option></select></label><small>For BD/no work, leave readings blank or unchanged, days/trips blank or zero, and give a reason.</small></td>
               <td className="work-details">{r.locations.map((l, j) => <div className="entry-detail" key={j}>
                 <label>Location / From<input aria-label={`From location ${i + 1}.${j + 1}`} list={`dpr-locations-${project}`} required value={l.locationText ?? locations.find(x => x.id === l.locationId)?.name ?? ''} onChange={e => { const text = e.target.value; const id = resolveLocationId(text); update(i, { locations: r.locations.map((x, n) => n === j ? { ...x, locationId: id, locationText: text, endLocationId: x.endLocationId === id ? null : x.endLocationId } : x) }); }} /></label>
