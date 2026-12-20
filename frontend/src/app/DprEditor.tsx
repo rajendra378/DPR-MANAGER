@@ -15,13 +15,14 @@ export function Dpr({ m }: { m: Masters }) {
   const [busy, setBusy] = useState(false), [loaded, setLoaded] = useState(false), [dirty, setDirty] = useState(false);
   const [message, setMessage] = useState(''), [error, setError] = useState(''), [retry, setRetry] = useState(0);
   const [diesel, setDiesel] = useState<DieselDay | null>(null), [dieselError, setDieselError] = useState('');
+  const [expandedLocations, setExpandedLocations] = useState<Record<number, number>>({});
   const company = (id: number) => m.companies.find(c => c.id === m.machines.find(v => v.id === id)?.companyId);
   const locations = m.locations.filter(l => l.projectId === project);
   const resolveLocationId = (value: string) => locations.find(l => l.name.trim().toLowerCase() === value.trim().toLowerCase())?.id ?? null;
   const locationLabel = (location: { locationId: number | null; locationText: string | null }) => location.locationText || locations.find(l => l.id === location.locationId)?.name || 'Not recorded';
   useEffect(() => {
     const abort = new AbortController();
-    setRows([]); setRemarks(''); setStatus('DRAFT'); setLoaded(false); setDirty(false); setError(''); setMessage(''); setBusy(false);
+    setRows([]); setRemarks(''); setStatus('DRAFT'); setLoaded(false); setDirty(false); setError(''); setMessage(''); setBusy(false); setExpandedLocations({});
     if (!project) return () => abort.abort();
     setBusy(true);
     api<Report>(`dpr?projectId=${project}&date=${date}`, 'GET', undefined, abort.signal).then(r => {
@@ -46,6 +47,17 @@ export function Dpr({ m }: { m: Masters }) {
   const updateWorkStatus = (index: number, workStatus: string) => update(index, workStatus === 'BREAKDOWN'
     ? { workStatus, locations: [], workDescription: null, startingReading: null, closingReading: null, totalTrips: null, companyId: null, allocations: [], engineerId: null, supervisorId: null, issue: false, issueDescription: null, dieselMorningLitres: null, dieselNightLitres: null }
     : { workStatus });
+  const addLocation = (index: number) => {
+    const current = rows[index]?.locations ?? [];
+    update(index, { locations: [...current, { locationId: null, endLocationId: null, locationText: '', endLocationText: null, side: null, shift: null }] });
+    setExpandedLocations(previous => ({ ...previous, [index]: current.length }));
+  };
+  const removeLocation = (index: number, locationIndex: number) => {
+    const current = rows[index]?.locations ?? [];
+    const next = current.filter((_, position) => position !== locationIndex);
+    update(index, { locations: next });
+    setExpandedLocations(previous => ({ ...previous, [index]: next.length ? Math.min(previous[index] ?? 0, next.length - 1) : -1 }));
+  };
   function add(type: string) {
     const v = m.machines.find(v => company(v.id)?.type === type); if (!v) return;
     setRows([...rows, { machineId: v.id, shift: 'MORNING', workingDay: null, totalTrips: null, issue: false, issueDescription: null, otherRemarks: null, engineerId: null, supervisorId: null, companyId: null, locationId: null, endLocationId: null, workDescription: '', startingReading: null, closingReading: null, workStatus: 'WORKING', locations: [], allocations: [], dieselMorningLitres: null, dieselNightLitres: null, dieselTotalLitres: null }]);
@@ -89,18 +101,19 @@ export function Dpr({ m }: { m: Masters }) {
             const total = r.startingReading === null || r.closingReading === null ? null : r.closingReading - r.startingReading;
             const unit = m.machines.find(v => v.id === r.machineId)?.type === 'KM' ? 'km' : 'hrs';
             const allocated = r.allocations.reduce((sum, a) => sum + a.quantity, 0);
+            const expandedLocation = expandedLocations[i] ?? (r.locations.length ? r.locations.length - 1 : -1);
             return <tr key={i}>
               <td><select aria-label={`Vehicle ${i + 1}`} required disabled={fullBreakdown} value={r.machineId} onChange={e => update(i, { machineId: Number(e.target.value) })}><Options items={m.machines.filter(v => company(v.id)?.type === type)} /></select><p>{company(r.machineId)?.name}</p></td>
               <td><label>Status<select aria-label={`Work status ${i + 1}`} value={r.workStatus} onChange={e => updateWorkStatus(i, e.target.value)}><option value="WORKING">Working</option><option value="BREAKDOWN">Full breakdown</option><option value="NO_WORK">No work</option></select></label><small>Full breakdown keeps only Period, Working day and Remarks editable.</small></td>
               <td><label>Period<select aria-label={`Shift ${i + 1}`} value={r.shift} onChange={e => update(i, { shift: e.target.value })}><Shifts /></select></label></td>
-              <td className="work-details">{r.locations.map((l, j) => <div className="entry-detail" key={j}>
-                <label>Location / From<input disabled={fullBreakdown} aria-label={`From location ${i + 1}.${j + 1}`} list={`dpr-locations-${project}`} required value={l.locationText ?? locations.find(x => x.id === l.locationId)?.name ?? ''} onChange={e => { const text = e.target.value; const id = resolveLocationId(text); update(i, { locations: r.locations.map((x, n) => n === j ? { ...x, locationId: id, locationText: text, endLocationId: x.endLocationId === id ? null : x.endLocationId } : x) }); }} /></label>
-                <label>To (optional)<input disabled={fullBreakdown} aria-label={`To location ${i + 1}.${j + 1}`} list={`dpr-locations-${project}`} value={l.endLocationText ?? locations.find(x => x.id === l.endLocationId)?.name ?? ''} onChange={e => { const text = e.target.value; update(i, { locations: r.locations.map((x, n) => n === j ? { ...x, endLocationId: resolveLocationId(text), endLocationText: text || null } : x) }); }} /></label>
-                <label>Road side<select disabled={fullBreakdown} aria-label={`Side ${i + 1}.${j + 1}`} value={l.side || ''} onChange={e => update(i, { locations: r.locations.map((x, n) => n === j ? { ...x, side: e.target.value || null } : x) })}><option value="">Unspecified</option><option>LHS</option><option>RHS</option><option value="BOTH">Both</option></select></label>
-                <label>Location shift<select disabled={fullBreakdown} aria-label={`Location shift ${i + 1}.${j + 1}`} value={l.shift || ''} onChange={e => update(i, { locations: r.locations.map((x, n) => n === j ? { ...x, shift: e.target.value || null } : x) })}><option value="">Not specified</option><Shifts /></select></label>
+              <td className="work-details">{r.locations.map((l, j) => expandedLocation === j ? <div className="entry-detail" key={j}>
+                <label>Location / From<input aria-label={`From location ${i + 1}.${j + 1}`} list={`dpr-locations-${project}`} required value={l.locationText ?? locations.find(x => x.id === l.locationId)?.name ?? ''} onChange={e => { const text = e.target.value; const id = resolveLocationId(text); update(i, { locations: r.locations.map((x, n) => n === j ? { ...x, locationId: id, locationText: text, endLocationId: x.endLocationId === id ? null : x.endLocationId } : x) }); }} /></label>
+                <label>To (optional)<input aria-label={`To location ${i + 1}.${j + 1}`} list={`dpr-locations-${project}`} value={l.endLocationText ?? locations.find(x => x.id === l.endLocationId)?.name ?? ''} onChange={e => { const text = e.target.value; update(i, { locations: r.locations.map((x, n) => n === j ? { ...x, endLocationId: resolveLocationId(text), endLocationText: text || null } : x) }); }} /></label>
+                <label>Road side<select aria-label={`Side ${i + 1}.${j + 1}`} value={l.side || ''} onChange={e => update(i, { locations: r.locations.map((x, n) => n === j ? { ...x, side: e.target.value || null } : x) })}><option value="">Unspecified</option><option>LHS</option><option>RHS</option><option value="BOTH">Both</option></select></label>
+                <label>Location shift<select aria-label={`Location shift ${i + 1}.${j + 1}`} value={l.shift || ''} onChange={e => update(i, { locations: r.locations.map((x, n) => n === j ? { ...x, shift: e.target.value || null } : x) })}><option value="">Not specified</option><Shifts /></select></label>
                 <small>{l.endLocationText || l.endLocationId ? 'Between' : 'At'} {locationLabel(l)}{l.endLocationText || l.endLocationId ? ` and ${l.endLocationText || locations.find(x => x.id === l.endLocationId)?.name || 'Not recorded'}` : ''} {l.side}</small>
-                <button type="button" disabled={fullBreakdown} onClick={() => update(i, { locations: r.locations.filter((_, n) => n !== j) })}>Remove location</button>
-              </div>)}<button type="button" disabled={fullBreakdown} onClick={() => update(i, { locations: [...r.locations, { locationId: null, endLocationId: null, locationText: '', endLocationText: null, side: null, shift: null }] })}>+ Add location</button></td>
+                <button type="button" onClick={() => removeLocation(i, j)}>Remove location</button>
+              </div> : <button type="button" className="location-collapsed" key={j} onClick={() => setExpandedLocations(previous => ({ ...previous, [i]: j }))}>{l.endLocationText || l.endLocationId ? 'Between' : 'At'} {locationLabel(l)}{l.endLocationText || l.endLocationId ? ` and ${l.endLocationText || locations.find(x => x.id === l.endLocationId)?.name || 'Not recorded'}` : ''} · {l.side || 'Side unspecified'} <span>Expand</span></button>)}<button type="button" onClick={() => addLocation(i)}>+ Add location</button></td>
               <td><textarea disabled={fullBreakdown} aria-label={`Work description ${i + 1}`} required={r.workStatus === 'WORKING'} maxLength={4000} value={r.workDescription || ''} onChange={e => update(i, { workDescription: e.target.value || null })} /></td>
               <td><label>Starting reading<input disabled={fullBreakdown} aria-label={`Starting reading ${i + 1}`} type="number" min="0" step="0.001" required={r.workStatus === 'WORKING'} value={r.startingReading ?? ''} onChange={e => update(i, { startingReading: numberOrNull(e.target.value) })} /></label>
                 <label>Closing reading<input disabled={fullBreakdown} aria-label={`Closing reading ${i + 1}`} type="number" min={r.startingReading ?? 0} step="0.001" required={r.workStatus === 'WORKING'} value={r.closingReading ?? ''} onChange={e => update(i, { closingReading: numberOrNull(e.target.value) })} /></label><strong>{total === null ? 'Not recorded' : `${litres(total)} ${unit}`}</strong></td>
