@@ -204,7 +204,9 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
             else
             {
                 Require(row.StartingReading is null || row.StartingReading==row.ClosingReading, "Breakdown/no-work entries cannot record worked hours/km.");
-                Require(row.WorkingDay is null or 0m && row.TotalTrips is null or 0, "Breakdown/no-work entries cannot have working days or trips.");
+                Require(row.TotalTrips is null or 0, "Breakdown/no-work entries cannot have trips.");
+                if (row.WorkStatus == "NO_WORK")
+                    Require(row.WorkingDay is null or 0m, "No-work entries cannot have working days.");
                 Require(allocations.Count==0, "Breakdown/no-work entries cannot have company work allocations.");
                 Text(row.IssueDescription ?? row.OtherRemarks, "Breakdown/no-work reason",4000);
             }

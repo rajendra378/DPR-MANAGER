@@ -225,7 +225,10 @@ try {
     $fuel=Api 'diesel?date=2026-12-18'
     Assert ($fuel.totalLitres -eq 315 -and $fuel.morningLitres -eq 35 -and $fuel.nightLitres -eq 105 -and $fuel.unknownLitres -eq 175) 'Screenshot fuel total 315 L preserves known split and unspecified shifts'
     Assert (($fuel.issues | Where-Object machineId -eq $photoRows[5].machineId).Count -eq 0) 'Zero-diesel breakdown creates no artificial fuel issue'
-    $photoRows[5].workStatus='NO_WORK';$photoRows[5].otherRemarks='No work scheduled'
+    $photoRows[5].workStatus='BREAKDOWN';$photoRows[5].workingDay=0.5;$photoRows[5].totalTrips=$null;$photoRows[5].otherRemarks='BD FULL'
+    Api 'dpr' 'PUT' $photo | Out-Null
+    Assert ((Api "dpr?projectId=$($photoProject.id)&date=2026-12-18").rows[5].workStatus -eq 'BREAKDOWN' -and (Api "dpr?projectId=$($photoProject.id)&date=2026-12-18").rows[5].workingDay -eq 0.5) 'Full breakdown allows a working-day value while keeping work fields blank'
+    $photoRows[5].workStatus='NO_WORK';$photoRows[5].workingDay=$null;$photoRows[5].otherRemarks='No work scheduled'
     Api 'dpr' 'PUT' $photo | Out-Null
     Assert ((Api "dpr?projectId=$($photoProject.id)&date=2026-12-18").rows[5].workStatus -eq 'NO_WORK') 'No-work status persists without fabricated readings'
     # Per-vehicle DPR fuel: stored as Morning + Evening/Night + computed total and synchronized to diesel issues.
