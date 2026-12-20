@@ -29,7 +29,7 @@ export function App() {
       {error && <div role="alert" className="notice error">{error} <button onClick={() => void refresh()}>Retry connection</button></div>}
       {loading ? <p role="status">Loading companies and vehicles…</p> : !error && <>
         {!masters.users.length && page !== 'Stored DPRs' && <div className="notice">Add a recorder in Setup before saving operational records.</div>}
-        {page === 'Daily DPR' && <Dpr m={masters} />}{page === 'Diesel' && <Diesel m={masters} />}{page === 'Setup' && <Setup m={masters} refresh={refresh} />}
+        {page === 'Daily DPR' && <Dpr m={masters} onMastersChanged={refresh} />}{page === 'Diesel' && <Diesel m={masters} />}{page === 'Setup' && <Setup m={masters} refresh={refresh} />}
         {page === 'Stored DPRs' && <StoredDprs />}
       </>}
     </main></div>;

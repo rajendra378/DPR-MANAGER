@@ -9,13 +9,18 @@ function Options({ items, blank = 'Select...' }: { items: Lookup[]; blank?: stri
 function Shifts() { return <><option value="MORNING">Morning</option><option value="NIGHT">Evening / Night</option></>; }
 const numberOrNull = (value: string) => value === '' ? null : Number(value);
 
-export function Dpr({ m }: { m: Masters }) {
+export function Dpr({ m, onMastersChanged }: { m: Masters; onMastersChanged?: () => Promise<void> }) {
   const [date, setDate] = useState(today), [project, setProject] = useState(m.projects[0]?.id || 0), [recorder, setRecorder] = useState(m.users[0]?.id || 0);
   const [remarks, setRemarks] = useState(''), [rows, setRows] = useState<Row[]>([]), [status, setStatus] = useState('DRAFT');
   const [busy, setBusy] = useState(false), [loaded, setLoaded] = useState(false), [dirty, setDirty] = useState(false);
   const [message, setMessage] = useState(''), [error, setError] = useState(''), [retry, setRetry] = useState(0);
   const [diesel, setDiesel] = useState<DieselDay | null>(null), [dieselError, setDieselError] = useState('');
   const [expandedLocations, setExpandedLocations] = useState<Record<number, number>>({});
+  const [companyForm, setCompanyForm] = useState<{ row: number; allocation: number } | null>(null);
+  const [newCompanyName, setNewCompanyName] = useState('');
+  const [newCompanyType, setNewCompanyType] = useState('EXTERNAL');
+  const [companyBusy, setCompanyBusy] = useState(false);
+  const [companyError, setCompanyError] = useState('');
   const company = (id: number) => m.companies.find(c => c.id === m.machines.find(v => v.id === id)?.companyId);
   const locations = m.locations.filter(l => l.projectId === project);
   const resolveLocationId = (value: string) => locations.find(l => l.name.trim().toLowerCase() === value.trim().toLowerCase())?.id ?? null;
@@ -58,6 +63,16 @@ export function Dpr({ m }: { m: Masters }) {
     update(index, { locations: next });
     setExpandedLocations(previous => ({ ...previous, [index]: next.length ? Math.min(previous[index] ?? 0, next.length - 1) : -1 }));
   };
+  async function createCompany(rowIndex: number, allocationIndex: number) {
+    if (!newCompanyName.trim()) { setCompanyError('Enter a company name.'); return; }
+    setCompanyBusy(true); setCompanyError('');
+    try {
+      const companyRecord = await api<Lookup>('masters/companies', 'POST', { name: newCompanyName.trim(), type: newCompanyType });
+      update(rowIndex, { allocations: rows[rowIndex].allocations.map((allocation, index) => index === allocationIndex ? { ...allocation, companyId: companyRecord.id } : allocation) });
+      setCompanyForm(null); setNewCompanyName('');
+      await onMastersChanged?.();
+    } catch (e) { setCompanyError((e as Error).message); } finally { setCompanyBusy(false); }
+  }
   function add(type: string) {
     const v = m.machines.find(v => company(v.id)?.type === type); if (!v) return;
     setRows([...rows, { machineId: v.id, shift: 'MORNING', workingDay: null, totalTrips: null, issue: false, issueDescription: null, otherRemarks: null, engineerId: null, supervisorId: null, companyId: null, locationId: null, endLocationId: null, workDescription: '', startingReading: null, closingReading: null, workStatus: 'WORKING', locations: [], allocations: [], dieselMorningLitres: null, dieselNightLitres: null, dieselTotalLitres: null }]);
@@ -121,6 +136,8 @@ export function Dpr({ m }: { m: Masters }) {
               <td><label>Working days<select aria-label={`Working day ${i + 1}`} value={r.workingDay ?? ''} onChange={e => update(i, { workingDay: numberOrNull(e.target.value) })}><option value="">Not recorded</option>{[0, 0.5, 1].map(v => <option key={v}>{v}</option>)}</select></label>
                 <label>Total trips<input disabled={fullBreakdown} aria-label={`Trips ${i + 1}`} type="number" min="0" step="1" value={r.totalTrips ?? ''} onChange={e => update(i, { totalTrips: numberOrNull(e.target.value) })} /></label></td>
               <td className="work-details">{r.allocations.map((a, j) => <div className="entry-detail" key={j}><label>Company<select disabled={fullBreakdown} aria-label={`Allocation company ${i + 1}.${j + 1}`} required value={a.companyId || ''} onChange={e => update(i, { allocations: r.allocations.map((x, n) => n === j ? { ...x, companyId: Number(e.target.value) } : x) })}><Options items={m.companies} /></select></label>
+                  <button type="button" disabled={fullBreakdown} onClick={() => { setCompanyForm({ row: i, allocation: j }); setNewCompanyName(''); setCompanyError(''); }}>+ Add company</button>
+                  {companyForm?.row === i && companyForm.allocation === j && <div className="inline-company-form"><label>New company name<input autoFocus maxLength={200} value={newCompanyName} onChange={e => setNewCompanyName(e.target.value)} /></label><label>Ownership<select value={newCompanyType} onChange={e => setNewCompanyType(e.target.value)}><option value="EXTERNAL">Other company</option><option value="OWN">Our own company</option></select></label><div><button type="button" className="primary" disabled={companyBusy} onClick={() => void createCompany(i, j)}>{companyBusy ? 'Saving...' : 'Save company'}</button><button type="button" disabled={companyBusy} onClick={() => setCompanyForm(null)}>Cancel</button></div>{companyError && <p className="notice error">{companyError}</p>}</div>}
                   <label>Allocated {unit}<input disabled={fullBreakdown} aria-label={`Allocation quantity ${i + 1}.${j + 1}`} type="number" min="0" step="0.001" required value={a.quantity} onChange={e => update(i, { allocations: r.allocations.map((x, n) => n === j ? { ...x, quantity: Number(e.target.value) } : x) })} /></label>
                   <label>Trips (optional)<input disabled={fullBreakdown} type="number" min="0" step="1" value={a.trips ?? ''} onChange={e => update(i, { allocations: r.allocations.map((x, n) => n === j ? { ...x, trips: numberOrNull(e.target.value) } : x) })} /></label>
                   <label>Shift<select disabled={fullBreakdown} value={a.shift || ''} onChange={e => update(i, { allocations: r.allocations.map((x, n) => n === j ? { ...x, shift: e.target.value || null } : x) })}><option value="">Not specified</option><Shifts /></select></label>
