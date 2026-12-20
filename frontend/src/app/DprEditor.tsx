@@ -86,7 +86,7 @@ export function Dpr({ m }: { m: Masters }) {
       {['OWN', 'EXTERNAL'].map(type => <section className="panel" key={type}>
         <div className="section-heading"><h2>{type === 'OWN' ? 'Our own vehicles' : 'Other companies’ vehicles'}</h2><button type="button" onClick={() => add(type)} disabled={!m.machines.some(v => company(v.id)?.type === type)}>+ Add vehicle entry</button></div>
         <datalist id={`dpr-locations-${project}`}>{locations.map(location => <option key={location.id} value={location.name} />)}</datalist>
-        <div className="table-scroll"><table className="dpr-table"><thead><tr>{['Vehicle / Owner', 'Status', 'Period', 'Locations / Sections', 'Work description', 'S.R / C.R / Total', 'Days / Trips', 'Company allocations', 'Diesel (Morning / Evening / Total)', 'People / Remarks', ''].map((h, i) => <th key={i}>{h}</th>)}</tr></thead><tbody>
+        <div className="table-scroll"><table className="dpr-table"><thead><tr>{['Vehicle / Owner', 'Status', 'Period', 'Locations / Sections', 'Work description', 'S.R / C.R / Total', 'Days / Trips', 'Company allocations', 'Diesel (L) / Total', 'People / Remarks', ''].map((h, i) => <th key={i}>{h}</th>)}</tr></thead><tbody>
           {rows.map((r, i) => {
             if (company(r.machineId)?.type !== type) return null;
             const fullBreakdown = r.workStatus === 'BREAKDOWN';
@@ -101,6 +101,7 @@ export function Dpr({ m }: { m: Masters }) {
             const total = r.startingReading === null || r.closingReading === null ? null : r.closingReading - r.startingReading;
             const unit = m.machines.find(v => v.id === r.machineId)?.type === 'KM' ? 'km' : 'hrs';
             const allocated = r.allocations.reduce((sum, a) => sum + a.quantity, 0);
+            const periodDiesel = r.shift === 'NIGHT' ? r.dieselNightLitres : r.dieselMorningLitres;
             const expandedLocation = expandedLocations[i] ?? (r.locations.length ? r.locations.length - 1 : -1);
             return <tr key={i}>
               <td><select aria-label={`Vehicle ${i + 1}`} required disabled={fullBreakdown} value={r.machineId} onChange={e => update(i, { machineId: Number(e.target.value) })}><Options items={m.machines.filter(v => company(v.id)?.type === type)} /></select><p>{company(r.machineId)?.name}</p></td>
@@ -128,8 +129,7 @@ export function Dpr({ m }: { m: Masters }) {
                   <button type="button" disabled={fullBreakdown} onClick={() => update(i, { allocations: r.allocations.filter((_, n) => n !== j) })}>Remove allocation</button></div>)}
                 <button type="button" disabled={fullBreakdown || r.workStatus !== 'WORKING'} onClick={() => update(i, { allocations: [...r.allocations, { companyId: m.companies[0]?.id || 0, quantity: 0, trips: null, shift: null, remarks: null }] })}>+ Add allocation</button>
                 {total !== null && <p>{litres(allocated)} {unit} allocated; {litres(total - allocated)} {unit} unallocated.</p>}</td>
-            <td className="dpr-diesel-cell"><label>Morning (L)<input disabled={fullBreakdown} aria-label={`Morning diesel ${i + 1}`} type="number" min="0" step="0.001" value={r.dieselMorningLitres ?? ''} onChange={e => update(i, { dieselMorningLitres: numberOrNull(e.target.value) })} /></label>
-              <label>Evening / Night (L)<input disabled={fullBreakdown} aria-label={`Evening diesel ${i + 1}`} type="number" min="0" step="0.001" value={r.dieselNightLitres ?? ''} onChange={e => update(i, { dieselNightLitres: numberOrNull(e.target.value) })} /></label>
+            <td className="dpr-diesel-cell"><label>Diesel (L)<input disabled={fullBreakdown} aria-label={`Diesel ${i + 1}`} type="number" min="0" step="0.001" value={periodDiesel ?? ''} onChange={e => update(i, r.shift === 'NIGHT' ? { dieselNightLitres: numberOrNull(e.target.value) } : { dieselMorningLitres: numberOrNull(e.target.value) })} /></label>
               <strong>Total: {r.dieselMorningLitres === null && r.dieselNightLitres === null ? 'Not recorded' : `${litres((r.dieselMorningLitres ?? 0) + (r.dieselNightLitres ?? 0))} L`}</strong>
               <small className="block">Saved with this vehicle and deducted from diesel stock.</small></td>
               <td><label>Engineer<select disabled={fullBreakdown} value={r.engineerId || ''} onChange={e => update(i, { engineerId: numberOrNull(e.target.value) })}><Options items={m.persons.filter(p => p.type === 'ENGINEER')} /></select></label>
