@@ -1,0 +1,37 @@
+namespace RoadWorks.Api.Contracts;
+
+/// <summary>A selectable master record.</summary>
+public sealed record Lookup(long Id, string Name, string? Type = null, long? CompanyId = null, long? ProjectId = null);
+/// <summary>Master records required for daily entry.</summary>
+public sealed record Masters(IReadOnlyList<Lookup> Companies, IReadOnlyList<Lookup> Machines, IReadOnlyList<Lookup> Projects, IReadOnlyList<Lookup> Locations, IReadOnlyList<Lookup> Users, IReadOnlyList<Lookup> Persons);
+/// <summary>Creates a company, vehicle, project, or location.</summary>
+public sealed record MasterRequest(string Name, string? Type, long? CompanyId, long? ProjectId);
+/// <summary>A work point or section, optionally tagged with road side and shift; no duplicate meter readings.</summary>
+public sealed record WorkLocation(long LocationId, long? EndLocationId = null, string? Side = null, string? Shift = null);
+/// <summary>Reported company hours/km and optional trips. Partial allocations are allowed; missing values are not inferred.</summary>
+public sealed record WorkAllocation(long CompanyId, decimal Quantity, int? Trips = null, string? Shift = null, string? Remarks = null);
+/// <summary>A vehicle shift and its work entry. LocationId alone means a single point; EndLocationId adds the other endpoint of a worked section. CompanyId is the company worked for, not the vehicle owner.</summary>
+public sealed record DprRow(long MachineId, string Shift, decimal? WorkingDay, int? TotalTrips, bool Issue, string? IssueDescription,
+    string? OtherRemarks, long? EngineerId, long? SupervisorId, long? CompanyId, long? LocationId, string? WorkDescription, decimal? StartingReading, decimal? ClosingReading, long? EndLocationId = null,
+    string WorkStatus = "WORKING", IReadOnlyList<WorkLocation>? Locations = null, IReadOnlyList<WorkAllocation>? Allocations = null,
+    decimal? DieselMorningLitres = null, decimal? DieselNightLitres = null, decimal? DieselTotalLitres = null);
+/// <summary>A complete daily report to create or replace while in draft.</summary>
+public sealed record SaveDprRequest(DateOnly ReportDate, long ProjectId, long PreparedBy, string? Remarks, IReadOnlyList<DprRow> Rows);
+/// <summary>A saved daily report.</summary>
+public sealed record DprResponse(long Id, DateOnly ReportDate, long ProjectId, long PreparedBy, string Status, string? Remarks, IReadOnlyList<DprRow> Rows);
+/// <summary>A dated, shift-specific diesel issue.</summary>
+public sealed record DieselRequest(DateOnly IssueDate, long MachineId, string? Shift, decimal QuantityLitres, long IssuedBy, string? Remarks);
+/// <summary>A diesel issue including its vehicle and owning company.</summary>
+public sealed record DieselResponse(long Id, DateOnly IssueDate, long MachineId, string MachineName, string CompanyName, string CompanyType, string? Shift, decimal QuantityLitres, long IssuedBy, string? Remarks);
+/// <summary>Persisted daily total with shift breakdown and all vehicle issues.</summary>
+public sealed record DieselDayResponse(DateOnly IssueDate, decimal TotalLitres, decimal MorningLitres, decimal NightLitres, decimal UnknownLitres, IReadOnlyList<DieselResponse> Issues);
+/// <summary>An inventory delivery.</summary>
+public sealed record RestockRequest(DateOnly TransactionDate, decimal QuantityLitres, string? Supplier, long CreatedBy, string? Remarks);
+/// <summary>The current diesel stock.</summary>
+public sealed record StockResponse(decimal CurrentStockLitres);
+/// <summary>A saved report available for read-only review.</summary>
+public sealed record StoredDprSummary(long Id, DateOnly ReportDate, long ProjectId, string ProjectName, string PreparedByName, string Status, long VehicleCount, DateTimeOffset UpdatedAt);
+/// <summary>A page of stored reports and all projects that have saved reports, including inactive projects.</summary>
+public sealed record StoredDprPage(IReadOnlyList<StoredDprSummary> Items, long TotalCount, int Page, int PageSize, IReadOnlyList<Lookup> Projects);
+/// <summary>A report read back from the database, with labels including inactive master records and saved ownership.</summary>
+public sealed record StoredDprDetail(DprResponse Report, string ProjectName, string PreparedByName, DateTimeOffset UpdatedAt, IReadOnlyList<Lookup> Machines, IReadOnlyList<Lookup> Companies, IReadOnlyList<Lookup> Locations, IReadOnlyList<Lookup> Persons);

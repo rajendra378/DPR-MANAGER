@@ -1,0 +1,301 @@
+param([string]$PostgresBin = 'C:/Program Files/PostgreSQL/19/bin', [int]$Port = 5081, [switch]$KeepForBrowser)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+$runtime = Join-Path $root '.test-runtime'
+New-Item -ItemType Directory -Force $runtime | Out-Null
+$connection = (Get-Content "$root/backend/RoadWorks.Api/appsettings.json" -Raw | ConvertFrom-Json).ConnectionStrings.RoadWorks
+$secretsPath = Join-Path $env:APPDATA 'Microsoft/UserSecrets/627fc8e9-212c-4926-bd94-91910bbeb14f/secrets.json'
+if (Test-Path $secretsPath) {
+    $secret = Get-Content $secretsPath -Raw | ConvertFrom-Json
+    if ($secret.'ConnectionStrings:RoadWorks') { $connection = $secret.'ConnectionStrings:RoadWorks' }
+}
+if ($env:ConnectionStrings__RoadWorks) { $connection = $env:ConnectionStrings__RoadWorks }
+$parts = @{}
+foreach ($part in $connection.Split(';')) { $pair = $part.Split('=',2); if ($pair.Length -eq 2) { $parts[$pair[0].Trim()] = $pair[1] } }
+$oldPassword = $env:PGPASSWORD
+$env:PGPASSWORD = $parts['Password']
+$pgArgs = @('-X','-w','-v','ON_ERROR_STOP=1','-h',$parts['Host'],'-p',$parts['Port'],'-U',$parts['Username'])
+$testDb = 'roadworks_test_' + [Guid]::NewGuid().ToString('N').Substring(0,12)
+$migrationDb = $testDb + '_migration'
+$base = "http://localhost:$Port/api"
+$script:checks = 0
+function Assert($condition, [string]$message) { if (!$condition) { throw "FAILED: $message" }; $script:checks++; Write-Output "PASS: $message" }
+function Sql([string]$database,[string]$sql) {
+    $result = & "$PostgresBin/psql.exe" @pgArgs -d $database -At -c $sql
+    if ($LASTEXITCODE -ne 0) { throw 'SQL command failed' }; return $result
+}
+function SqlFile([string]$database,[string]$file) {
+    & "$PostgresBin/psql.exe" @pgArgs -d $database -f $file | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "SQL file failed: $file" }
+}
+function Api([string]$path,[string]$method='GET',$body=$null) {
+    $args = @{ Uri="$base/$path"; Method=$method; UseBasicParsing=$true }
+    if ($null -ne $body) { $args.ContentType='application/json'; $args.Body=($body | ConvertTo-Json -Depth 20) }
+    Invoke-RestMethod @args
+}
+function Reject([string]$path,[string]$method,$body,[int]$status,[string]$message) {
+    $actual=200
+    try { Api $path $method $body | Out-Null } catch { if ($_.Exception.Response) { $actual=[int]$_.Exception.Response.StatusCode } else { throw } }
+    Assert ($actual -eq $status) "$message ($actual)"
+}
+$apiProcess = $null
+$testsPassed = $false
+$oldConnection = $env:ConnectionStrings__RoadWorks
+$oldEnvironment = $env:ASPNETCORE_ENVIRONMENT
+try {
+    Sql 'postgres' "CREATE DATABASE $testDb" | Out-Null
+    SqlFile $testDb "$root/database/schema.sql"
+    $env:ConnectionStrings__RoadWorks = "Host=$($parts['Host']);Port=$($parts['Port']);Database=$testDb;Username=$($parts['Username']);Password=$($parts['Password'])"
+    $env:ASPNETCORE_ENVIRONMENT = 'Development'
+    $apiProcess = Start-Process dotnet -ArgumentList @("$root/backend/RoadWorks.Api/bin/Debug/net11.0/RoadWorks.Api.dll",'--urls',"http://localhost:$Port") -WorkingDirectory "$root/backend/RoadWorks.Api" -WindowStyle Hidden -PassThru -RedirectStandardOutput "$runtime/api-out.log" -RedirectStandardError "$runtime/api-error.log"
+    $ready=$false
+    for($i=0;$i -lt 40;$i++) { try { Invoke-RestMethod "http://localhost:$Port/health" | Out-Null; $ready=$true; break } catch { Start-Sleep -Milliseconds 250 } }
+    Assert $ready 'API starts'
+    $openapi = Invoke-RestMethod "http://localhost:$Port/openapi/v1.json"
+    Assert ($null -ne $openapi.paths.'/api/dpr') 'OpenAPI describes DPR'
+    Assert ((Api 'dpr/records').totalCount -eq 0) 'Stored DPR browser returns an empty list before any report is saved'
+    Reject 'dpr/records?page=0' 'GET' $null 400 'Stored DPR list validates page bounds'
+    Reject 'dpr/records?pageSize=101' 'GET' $null 400 'Stored DPR list caps page size'
+    Reject 'dpr/records/999999' 'GET' $null 404 'Unknown stored report returns 404'
+    $own=Api 'masters/companies' 'POST' @{name='Test Own';type='OWN'}
+    $external=Api 'masters/companies' 'POST' @{name='Test External';type='EXTERNAL'}
+    $vehicle=Api 'masters/machines' 'POST' @{name='OWN-01';type='HOURS';companyId=$own.id}
+    $hired=Api 'masters/machines' 'POST' @{name='EXT-02';type='KM';companyId=$external.id}
+    $project=Api 'masters/projects' 'POST' @{name='Test road'}
+    $location=Api 'masters/locations' 'POST' @{name='39+700';projectId=$project.id}
+    $endLocation=Api 'masters/locations' 'POST' @{name='49+380';projectId=$project.id}
+    Reject 'masters/locations' 'POST' @{name='39+1000';projectId=$project.id} 400 'Invalid chainage rejected'
+    Reject 'masters/locations' 'POST' @{name='';projectId=$project.id} 400 'Empty location name rejected'
+    $namedLocation=Api 'masters/locations' 'POST' @{name='36 BA';projectId=$project.id}
+    Assert ($namedLocation.name -eq '36 BA') 'Named work locations are supported'
+    $user=Api 'masters/recorders' 'POST' @{name='Test Recorder'}
+    $masters=Api 'masters'
+    Assert ($masters.machines.Count -eq 2 -and $masters.users.Count -eq 1) 'Master setup persists own and external vehicles and recorder'
+    Reject 'masters/machines' 'POST' @{name='Bad';type='HOURS';companyId=999999} 400 'Invalid vehicle company rejected'
+    Reject 'masters/recorders' 'POST' @{name='Test Recorder'} 409 'Duplicate recorder rejected'
+    $date='2026-12-20'
+    $nextDate='2026-12-21'
+    $row=@{machineId=$vehicle.id;shift='MORNING';workingDay=1;totalTrips=3;issue=$false;companyId=$own.id;locationId=$location.id;workDescription='Grading';startingReading=10;closingReading=18}
+    $externalRow=@{machineId=$hired.id;shift='NIGHT';workingDay=0.5;totalTrips=5;issue=$true;issueDescription='Tyre check';companyId=$own.id;locationId=$location.id;workDescription='Transport';startingReading=100;closingReading=125.125}
+    $report=@{reportDate=$date;projectId=$project.id;preparedBy=$user.id;remarks='Integration test';rows=@($row,$externalRow)}
+    $saved=Api 'dpr' 'PUT' $report
+    $loaded=Api "dpr?projectId=$($project.id)&date=$date"
+    Assert ($loaded.rows.Count -eq 2 -and $loaded.rows[1].closingReading -eq 125.125) 'DPR round-trip preserves both fleets and decimal readings'
+    $stored=Api "dpr/records?date=$date&projectId=$($project.id)"
+    Assert ($stored.totalCount -eq 1 -and $stored.items[0].vehicleCount -eq 2 -and $stored.items[0].preparedByName -eq 'Test Recorder') 'Stored report list filters by date/project and counts vehicles rather than work rows'
+    Assert ((Api 'dpr/records?date=2000-01-01').totalCount -eq 0) 'Stored report exact-date filter excludes other dates'
+    $storedDetail=Api "dpr/records/$($saved.id)"
+    Assert ($storedDetail.report.rows.Count -eq 2 -and $storedDetail.projectName -eq 'Test road' -and $storedDetail.machines.Count -eq 2) 'Stored report details include persisted work and display labels'
+    Assert ($null -eq $loaded.rows[0].endLocationId -and $loaded.rows[0].locationId -eq $location.id) 'Single location round-trips without an ending location'
+    # Recreate the pre-range shape in this disposable database and verify the upgrade preserves existing point work.
+    Sql $testDb 'ALTER TABLE company_work_entries DROP COLUMN end_location_id CASCADE' | Out-Null
+    SqlFile $testDb "$root/database/migrations/002_work_location_range.sql"
+    Assert ((Sql $testDb 'SELECT count(*) FROM company_work_entries WHERE end_location_id IS NULL') -eq '2') 'Range migration preserves existing single-location entries'
+    $row.endLocationId=$endLocation.id
+    $externalRow.endLocationId=$endLocation.id
+    Api 'dpr' 'PUT' $report | Out-Null
+    $range=Api "dpr?projectId=$($project.id)&date=$date"
+    Assert ($range.rows[0].endLocationId -eq $endLocation.id -and $range.rows[1].endLocationId -eq $endLocation.id) 'Both own and external vehicle work ranges persist'
+    $row.endLocationId=$location.id
+    Reject 'dpr' 'PUT' $report 400 'Identical endpoints rejected with single-point guidance'
+    $otherProject=Api 'masters/projects' 'POST' @{name='Other road'}
+    $otherLocation=Api 'masters/locations' 'POST' @{name='50+000';projectId=$otherProject.id}
+    $row.endLocationId=$otherLocation.id
+    Reject 'dpr' 'PUT' $report 400 'Ending location from another project rejected'
+    $row.endLocationId=999999
+    Reject 'dpr' 'PUT' $report 400 'Nonexistent ending location rejected'
+    Assert ((Api "dpr?projectId=$($project.id)&date=$date").rows[0].endLocationId -eq $endLocation.id) 'Invalid range edit preserves saved range'
+    $row.locationId=$endLocation.id;$row.endLocationId=$location.id
+    Api 'dpr' 'PUT' $report | Out-Null
+    Assert ((Api "dpr?projectId=$($project.id)&date=$date").rows[0].endLocationId -eq $location.id) 'Range supports work in either direction'
+    $row.locationId=$location.id;$row.endLocationId=$null
+    Api 'dpr' 'PUT' $report | Out-Null
+    Assert ($null -eq (Api "dpr?projectId=$($project.id)&date=$date").rows[0].endLocationId) 'Clearing second endpoint returns entry to single-point work'
+    Assert ((Sql $testDb "SELECT sum(derived_total_working_day) FROM machine_daily_summaries") -eq '1.5') 'Working-day totals are calculated per shift'
+    Assert ((Sql $testDb "SELECT company_id FROM machine_daily_summaries WHERE machine_id=$($hired.id)") -eq $external.id) 'External owner remains distinct from work company'
+    $row.closingReading=9
+    Reject 'dpr' 'PUT' $report 400 'Decreasing readings rejected'
+    $row.closingReading=18
+    $row.locationId=999999
+    Reject 'dpr' 'PUT' $report 400 'Invalid location rejects entire replacement'
+    $row.locationId=$location.id
+    Assert ((Api "dpr?projectId=$($project.id)&date=$date").rows.Count -eq 2) 'Failed replacement retains original DPR'
+    $badRow=$row.Clone();$badRow.workingDay=0
+    $report.rows=@($row,$badRow,$externalRow)
+    Reject 'dpr' 'PUT' $report 400 'Conflicting summaries for same vehicle shift rejected'
+    $report.rows=@($row,$externalRow)
+    $issue=@{issueDate=$date;machineId=$vehicle.id;shift='MORNING';quantityLitres=20.125;issuedBy=$user.id;remarks='Morning fill'}
+    Reject 'diesel' 'POST' $issue 400 'Diesel issue without stock rejected'
+    Api 'diesel/restocks' 'POST' @{transactionDate=$date;quantityLitres=100;createdBy=$user.id;supplier='Test supplier'} | Out-Null
+    $first=Api 'diesel' 'POST' $issue
+    $issue.machineId=$hired.id;$issue.shift='NIGHT';$issue.quantityLitres=15.250
+    Api 'diesel' 'POST' $issue | Out-Null
+    $issue.issueDate=$nextDate;$issue.quantityLitres=5
+    Api 'diesel' 'POST' $issue | Out-Null
+    $day=Api "diesel?date=$date"
+    Assert ($day.totalLitres -eq 35.375 -and $day.morningLitres -eq 20.125 -and $day.nightLitres -eq 15.250) 'Daily total and morning/night breakdown include both fleets'
+    Assert ($day.issues[1].companyName -eq 'Test External') 'Diesel register shows owning company'
+    Assert ((Api "diesel?date=$nextDate").totalLitres -eq 5) 'Daily totals separate dates'
+    Assert ((Api 'diesel/stock').currentStockLitres -eq 59.625) 'Inventory subtracts all diesel issues'
+    $issue.shift='EVENING';Reject 'diesel' 'POST' $issue 400 'Invalid shift rejected';$issue.shift='NIGHT'
+    $issue.quantityLitres=-1;Reject 'diesel' 'POST' $issue 400 'Negative litres rejected'
+    $issue.quantityLitres=0;Reject 'diesel' 'POST' $issue 400 'Zero litres rejected'
+    $issue.quantityLitres=0.0001;Reject 'diesel' 'POST' $issue 400 'Excess precision rejected'
+    $issue.quantityLitres=60;Reject 'diesel' 'POST' $issue 400 'Over-issuing rejected'
+    # A linked issue must survive replacement of its draft work summaries.
+    Sql $testDb "UPDATE diesel_issues SET summary_id=(SELECT summary_id FROM machine_shift_summaries WHERE machine_id=$($vehicle.id) AND shift='MORNING') WHERE issue_id=$($first.id)" | Out-Null
+    Api 'dpr' 'PUT' $report | Out-Null
+    Assert ((Api "diesel?date=$date").totalLitres -eq 35.375) 'DPR replacement preserves diesel history and total'
+    Sql $testDb "UPDATE daily_reports SET status='APPROVED' WHERE report_id=$($saved.id)" | Out-Null
+    Reject 'dpr' 'PUT' $report 409 'Approved DPR is locked'
+    Sql $testDb "UPDATE diesel_issues SET quantity_litres=21.125 WHERE issue_id=$($first.id)" | Out-Null
+    Assert ((Api "diesel?date=$date").totalLitres -eq 36.375) 'Stored total follows quantity correction'
+    Sql $testDb "UPDATE diesel_issues SET issue_date='$nextDate' WHERE issue_id=$($first.id)" | Out-Null
+    Assert ((Api "diesel?date=$date").totalLitres -eq 15.250 -and (Api "diesel?date=$nextDate").totalLitres -eq 26.125) 'Date correction updates both daily totals'
+    Sql $testDb "DELETE FROM diesel_issues WHERE issue_id=$($first.id)" | Out-Null
+    Assert ((Api "diesel?date=$nextDate").totalLitres -eq 5) 'Stored total follows deletion'
+    Assert ((Api 'diesel?date=2026-12-22').totalLitres -eq 0) 'Empty date returns zero total'
+    # Simultaneous issues must not overspend remaining stock (79.750 L).
+    $jobs=1..2 | ForEach-Object { Start-Job -ScriptBlock {
+        param($url,$machineId,$userId)
+        try { Invoke-RestMethod "$url/diesel" -Method Post -ContentType 'application/json' -Body (@{issueDate='2026-12-22';machineId=$machineId;shift='MORNING';quantityLitres=50;issuedBy=$userId} | ConvertTo-Json) | Out-Null; return 201 }
+        catch { return [int]$_.Exception.Response.StatusCode }
+    } -ArgumentList $base,$vehicle.id,$user.id }
+    $codes=$jobs | Wait-Job | Receive-Job
+    $jobs | Remove-Job
+    Assert (($codes | Where-Object {$_ -eq 201}).Count -eq 1 -and ($codes | Where-Object {$_ -eq 400}).Count -eq 1) 'Concurrent issues cannot overdraw stock'
+    # Screenshot-style daily DPR: combined readings, multiple sections, named places and full breakdown.
+    $photoProject=Api 'masters/projects' 'POST' @{name='DEVANAHALLI-KOLAR ROAD PROJECT'}
+    $points=@{}
+    foreach($name in @('39+070','39+100','39+950','39+600','39+650','36 BA','39+860','39+960','40+720','40+750','39+790','39+820','39+900','40+800','40+960')) {
+        $points[$name]=(Api 'masters/locations' 'POST' @{name=$name;projectId=$photoProject.id}).id
+    }
+    function WorkPoint([string]$from,[string]$to,[string]$side,[string]$shift) {
+        @{locationId=$points[$from];endLocationId=$(if($to){$points[$to]}else{$null});side=$(if($side){$side}else{$null});shift=$(if($shift){$shift}else{$null})}
+    }
+    $photoRows=@()
+    $specs=@(@('TATA-200',9350.2,9361.3),@('HUNDAI-210',601.2,607.9),@('GRADER 0686',1978.7,1987.5),@('ROLLER 7531',537.1,541.7),@('JCB NEW',445.6,454.9),@('HYVA-7986',$null,$null))
+    foreach($spec in $specs) {
+        $v=Api 'masters/machines' 'POST' @{name=$spec[0];type='HOURS';companyId=$own.id}
+        $photoRows+=@{machineId=$v.id;shift='DAILY';workingDay=$null;totalTrips=$null;issue=$false;companyId=$null;locationId=$null;endLocationId=$null;workDescription='Work as recorded on DPR';startingReading=$spec[1];closingReading=$spec[2];workStatus='WORKING';locations=@();allocations=@()}
+    }
+    $photoRows[0].locations=@((WorkPoint '39+070' '39+100' 'RHS' ''),(WorkPoint '39+950' '' 'RHS' ''),(WorkPoint '39+600' '39+650' 'LHS' 'NIGHT'))
+    $photoRows[0].otherRemarks='Source notes: BVEP 1.7 hr, D INFRA 1.3; night shift D INFRA 24 trips'
+    $photoRows[0].allocations=@(@{companyId=$external.id;quantity=1.7},@{companyId=$own.id;quantity=1.3;remarks='Partial allocation as reported; remaining hours unassigned'})
+    $photoRows[1].locations=@((WorkPoint '36 BA' '' $null ''))
+    $photoRows[1].totalTrips=23
+    $photoRows[1].allocations=@(@{companyId=$own.id;quantity=5.2},@{companyId=$external.id;quantity=1.5})
+    $sections=@((WorkPoint '39+860' '39+960' 'RHS' ''),(WorkPoint '40+720' '40+750' 'RHS' ''),(WorkPoint '39+790' '39+960' 'LHS' ''),(WorkPoint '39+820' '39+900' 'RHS' ''))
+    $photoRows[2].locations=$sections;$photoRows[3].locations=$sections
+    $photoRows[4].locations=@((WorkPoint '40+800' '40+960' 'LHS' ''))
+    $photoRows[5].workStatus='BREAKDOWN';$photoRows[5].workDescription=$null;$photoRows[5].otherRemarks='BD FULL'
+    $photo=@{reportDate='2026-12-18';projectId=$photoProject.id;preparedBy=$user.id;remarks='Screenshot fixture - isolated test database';rows=$photoRows}
+    $photoSaved=Api 'dpr' 'PUT' $photo
+    $photoLoaded=Api "dpr?projectId=$($photoProject.id)&date=2026-12-18"
+    Assert ($photoLoaded.rows.Count -eq 6) 'All six screenshot-style vehicles round-trip'
+    Assert ($photoLoaded.rows[0].locations.Count -eq 3 -and $photoLoaded.rows[0].locations[2].shift -eq 'NIGHT') 'Multiple day/night locations share one reading pair'
+    Assert ($photoLoaded.rows[2].locations.Count -eq 4 -and $photoLoaded.rows[2].locations[2].side -eq 'LHS') 'Multiple road sections retain LHS/RHS'
+    Assert ((Sql $testDb "SELECT sum(e.derived_hours_or_km) FROM company_work_entries e JOIN machine_shift_summaries s USING(summary_id) JOIN machine_daily_summaries d USING(daily_summary_id) WHERE d.report_id=$($photoSaved.id)") -eq '40.500') 'Multiple locations do not multiply screenshot total of 40.500 hours'
+    Assert ($null -eq $photoLoaded.rows[5].startingReading -and $photoLoaded.rows[5].locations.Count -eq 0 -and $photoLoaded.rows[5].otherRemarks -eq 'BD FULL') 'Full breakdown preserves blank readings and no location'
+    Assert ($null -eq $photoLoaded.rows[0].totalTrips -and $null -eq $photoLoaded.rows[0].workingDay) 'Unreported trips and days remain null, not zero'
+    Assert ($photoLoaded.rows[1].allocations.Count -eq 2 -and $photoLoaded.rows[1].allocations[0].quantity -eq 5.2) 'Company-wise hour allocations round-trip'
+    $photoRows[0].allocations[0].quantity=20
+    Reject 'dpr' 'PUT' $photo 400 'Company allocation exceeding meter total rejected'
+    $photoRows[0].allocations[0].quantity=1.7
+    $photoRows[0].locations[0].side='BAD'
+    Reject 'dpr' 'PUT' $photo 400 'Invalid road side rejected'
+    $photoRows[0].locations[0].side='RHS'
+    $photoRows[0].locations[0].locationId=$location.id
+    Reject 'dpr' 'PUT' $photo 400 'Nested location from another project rejected'
+    $photoRows[0].locations[0].locationId=$points['39+070']
+    $photoRows[5].closingReading=1
+    Reject 'dpr' 'PUT' $photo 400 'Half-filled breakdown reading pair rejected'
+    $photoRows[5].startingReading=0
+    Reject 'dpr' 'PUT' $photo 400 'Breakdown cannot record worked hours'
+    $photoRows[5].startingReading=$null;$photoRows[5].closingReading=$null
+    $extra=$photoRows[0].Clone();$extra.shift='MORNING'
+    $photo.rows=@($photoRows)+@($extra)
+    Reject 'dpr' 'PUT' $photo 400 'Whole-day and shift entries cannot double-count the same vehicle'
+    $photo.rows=$photoRows
+    Api 'diesel/restocks' 'POST' @{transactionDate='2026-12-18';quantityLitres=500;createdBy=$user.id;supplier='Fixture supplier'} | Out-Null
+    Api 'diesel' 'POST' @{issueDate='2026-12-18';machineId=$photoRows[0].machineId;shift='MORNING';quantityLitres=35;issuedBy=$user.id} | Out-Null
+    Api 'diesel' 'POST' @{issueDate='2026-12-18';machineId=$photoRows[0].machineId;shift='NIGHT';quantityLitres=105;issuedBy=$user.id} | Out-Null
+    $litres=@(70,35,35,35)
+    for($i=0;$i -lt 4;$i++) { Api 'diesel' 'POST' @{issueDate='2026-12-18';machineId=$photoRows[$i+1].machineId;shift=$null;quantityLitres=$litres[$i];issuedBy=$user.id} | Out-Null }
+    $fuel=Api 'diesel?date=2026-12-18'
+    Assert ($fuel.totalLitres -eq 315 -and $fuel.morningLitres -eq 35 -and $fuel.nightLitres -eq 105 -and $fuel.unknownLitres -eq 175) 'Screenshot fuel total 315 L preserves known split and unspecified shifts'
+    Assert (($fuel.issues | Where-Object machineId -eq $photoRows[5].machineId).Count -eq 0) 'Zero-diesel breakdown creates no artificial fuel issue'
+    $photoRows[5].workStatus='NO_WORK';$photoRows[5].otherRemarks='No work scheduled'
+    Api 'dpr' 'PUT' $photo | Out-Null
+    Assert ((Api "dpr?projectId=$($photoProject.id)&date=2026-12-18").rows[5].workStatus -eq 'NO_WORK') 'No-work status persists without fabricated readings'
+    # Per-vehicle DPR fuel: stored as Morning + Evening/Night + computed total and synchronized to diesel issues.
+    $fuelRow=@{machineId=$vehicle.id;shift='DAILY';workingDay=1;totalTrips=1;issue=$false;companyId=$own.id;locationId=$location.id;workDescription='Fuel test work';startingReading=200;closingReading=205;workStatus='WORKING';locations=@(@{locationId=$location.id;side='LHS'});allocations=@();dieselMorningLitres=2;dieselNightLitres=3}
+    $fuelReport=@{reportDate='2026-12-23';projectId=$project.id;preparedBy=$user.id;remarks='DPR vehicle fuel test';rows=@($fuelRow)}
+    $fuelSaved=Api 'dpr' 'PUT' $fuelReport
+    $fuelLoaded=Api "dpr?projectId=$($project.id)&date=2026-12-23"
+    Assert ($fuelLoaded.rows[0].dieselMorningLitres -eq 2 -and $fuelLoaded.rows[0].dieselNightLitres -eq 3 -and $fuelLoaded.rows[0].dieselTotalLitres -eq 5) 'DPR stores Morning, Evening/Night and computed total per vehicle'
+    $fuelDay=Api 'diesel?date=2026-12-23'
+    Assert ($fuelDay.totalLitres -eq 5 -and $fuelDay.morningLitres -eq 2 -and $fuelDay.nightLitres -eq 3 -and ($fuelDay.issues | Where-Object remarks -eq 'Daily DPR vehicle fuel').Count -eq 2) 'DPR fuel appears in diesel totals as two linked shift issues'
+    $fuelRow.dieselMorningLitres=4;$fuelRow.dieselNightLitres=1
+    Api 'dpr' 'PUT' $fuelReport | Out-Null
+    Assert ((Api 'diesel?date=2026-12-23').totalLitres -eq 5 -and (Api 'diesel?date=2026-12-23').issues.Count -eq 2) 'Editing DPR fuel replaces linked issues without duplication'
+    $fuelRow.dieselMorningLitres=$null;$fuelRow.dieselNightLitres=$null
+    Api 'dpr' 'PUT' $fuelReport | Out-Null
+    Assert ((Api 'diesel?date=2026-12-23').totalLitres -eq 0 -and (Api "dpr?projectId=$($project.id)&date=2026-12-23").rows[0].dieselTotalLitres -eq $null) 'Clearing DPR fuel removes linked issues and stored per-vehicle fuel'
+    $history=Api "dpr/records?date=2026-12-18&projectId=$($photoProject.id)"
+    Assert ($history.totalCount -eq 1 -and $history.items[0].id -eq $photoSaved.id -and $history.items[0].vehicleCount -eq 6) 'Stored report browser retrieves screenshot-style DPR for its particular date'
+    $historyDetail=Api "dpr/records/$($photoSaved.id)"
+    Assert ($historyDetail.report.rows[0].locations.Count -eq 3 -and $historyDetail.report.rows[1].allocations.Count -eq 2 -and $historyDetail.locations.Count -gt 4) 'Read-only details preserve nested locations and company allocations'
+    Assert ((Api "dpr/records?date=2026-12-18&projectId=$($project.id)").totalCount -eq 0) 'Stored report combines project and date filters'
+    $firstPage=Api 'dpr/records?page=1&pageSize=1'
+    $secondPage=Api 'dpr/records?page=2&pageSize=1'
+    Assert ($firstPage.totalCount -eq 3 -and $firstPage.items.Count -eq 1 -and $secondPage.items.Count -eq 1 -and $firstPage.items[0].reportDate -gt $secondPage.items[0].reportDate) 'Saved DPR pagination is newest-first without duplicates'
+    Sql $testDb "UPDATE machines SET active=false,company_id=$($external.id) WHERE machine_id=$($photoRows[0].machineId); UPDATE companies SET active=false WHERE company_id=$($own.id); UPDATE projects SET active=false WHERE project_id=$($photoProject.id); UPDATE users SET active=false WHERE user_id=$($user.id)" | Out-Null
+    $inactiveDetail=Api "dpr/records/$($photoSaved.id)"
+    Assert (($inactiveDetail.machines | Where-Object id -eq $photoRows[0].machineId).companyId -eq $own.id -and ($inactiveDetail.companies | Where-Object id -eq $own.id).name -eq 'Test Own') 'Stored DPR uses saved ownership and includes inactive master labels'
+    Assert (((Api 'dpr/records').projects | Where-Object id -eq $photoProject.id).name -eq 'DEVANAHALLI-KOLAR ROAD PROJECT') 'Historical project filter includes inactive projects with saved DPRs'
+    Sql $testDb "UPDATE machines SET active=true,company_id=$($own.id) WHERE machine_id=$($photoRows[0].machineId); UPDATE companies SET active=true WHERE company_id=$($own.id); UPDATE projects SET active=true WHERE project_id=$($photoProject.id); UPDATE users SET active=true WHERE user_id=$($user.id)" | Out-Null
+    # Test the upgrade against the original installed schema, without touching it.
+    $hasMigration=Sql $parts['Database'] "SELECT count(*) FROM information_schema.columns WHERE table_name='machines' AND column_name='company_id'"
+    if ($hasMigration -eq '0') {
+        $schemaFile=Join-Path $runtime 'original-schema.sql'
+        & "$PostgresBin/pg_dump.exe" -w -h $parts['Host'] -p $parts['Port'] -U $parts['Username'] -d $parts['Database'] --schema-only --no-owner --no-privileges -f $schemaFile
+        if ($LASTEXITCODE -ne 0) { throw 'Schema backup failed' }
+        Sql 'postgres' "CREATE DATABASE $migrationDb" | Out-Null
+        SqlFile $migrationDb $schemaFile
+        Sql $migrationDb "INSERT INTO users(username,password_hash,role) VALUES('legacy','!LOGIN_DISABLED','OPERATOR'); INSERT INTO machines(machine_name_or_number,measurement_type) VALUES('Legacy vehicle','HOURS'); INSERT INTO diesel_issues(issue_date,machine_id,quantity_litres,issued_by) VALUES('2026-12-19',1,12.345,1);" | Out-Null
+        SqlFile $migrationDb "$root/database/migrations/001_vehicle_ownership_diesel.sql"
+        Assert ((Sql $migrationDb "SELECT total_litres FROM diesel_daily_totals WHERE issue_date='2026-12-19'") -eq '12.345') 'Migration backfills historical daily diesel total'
+        Assert ((Sql $migrationDb "SELECT count(*) FROM diesel_issues WHERE shift IS NULL") -eq '1') 'Migration does not invent unknown historical shifts'
+        Assert ((Sql $migrationDb "SELECT count(*) FROM machines WHERE company_id IS NOT NULL") -eq '1') 'Migration assigns existing vehicles an own company'
+    }
+    $hasFlexible=Sql $parts['Database'] "SELECT count(*) FROM information_schema.columns WHERE table_name='company_work_entries' AND column_name='work_status'"
+    if($hasMigration -eq '1' -and $hasFlexible -eq '0') {
+        $schemaFile=Join-Path $runtime 'before-flexible-schema.sql'
+        & "$PostgresBin/pg_dump.exe" -w -h $parts['Host'] -p $parts['Port'] -U $parts['Username'] -d $parts['Database'] --schema-only --no-owner --no-privileges -f $schemaFile
+        if($LASTEXITCODE -ne 0) { throw 'Schema backup failed' }
+        Sql 'postgres' "CREATE DATABASE $migrationDb" | Out-Null
+        SqlFile $migrationDb $schemaFile
+        Sql $migrationDb "INSERT INTO companies(company_name,company_type) VALUES('Legacy own','OWN'); INSERT INTO users(username,password_hash,role) VALUES('legacy','!LOGIN_DISABLED','OPERATOR'); INSERT INTO projects(project_name) VALUES('Legacy road'); INSERT INTO locations(project_id,location_name,side) VALUES(1,'39+700','LHS'); INSERT INTO machines(machine_name_or_number,measurement_type,company_id) VALUES('Legacy vehicle','HOURS',1); INSERT INTO daily_reports(report_date,project_id,prepared_by) VALUES('2026-12-18',1,1); INSERT INTO machine_daily_summaries(report_id,machine_id,company_id,report_date) VALUES(1,1,1,'2026-12-18'); INSERT INTO machine_shift_summaries(daily_summary_id,machine_id,report_date,shift,working_day) VALUES(1,1,'2026-12-18','MORNING',1); INSERT INTO company_work_entries(summary_id,company_id,location_id,work_description,starting_reading,closing_reading) VALUES(1,1,1,'Legacy work',100,105);" | Out-Null
+        SqlFile $migrationDb "$root/database/migrations/003_flexible_dpr.sql"
+        Assert ((Sql $migrationDb 'SELECT derived_hours_or_km FROM company_work_entries') -eq '5.000') 'Flexible migration preserves historical meter totals'
+        Assert ((Sql $migrationDb "SELECT count(*) FROM work_entry_locations WHERE location_id=1 AND side='LHS'") -eq '1') 'Flexible migration backfills legacy work location and road side'
+        Sql $migrationDb "INSERT INTO diesel_issues(issue_date,machine_id,company_id,shift,quantity_litres,issued_by) VALUES('2026-12-18',1,1,NULL,12.345,1)" | Out-Null
+        Assert ((Sql $migrationDb 'SELECT total_litres FROM diesel_daily_totals') -eq '12.345') 'Upgraded diesel trigger totals unspecified-shift issues'
+    }
+    Write-Output "All $script:checks checks passed."
+    $testsPassed = $true
+} finally {
+    if ($KeepForBrowser -and $testsPassed) {
+        @{database=$testDb;migrationDatabase=$migrationDb;processId=$apiProcess.Id;port=$Port;projectId=$photoProject.id} | ConvertTo-Json | Set-Content "$runtime/browser-fixture.json"
+        Write-Output 'Disposable browser fixture left running; stop its API and drop its named test databases after browser verification.'
+    } else {
+        if ($apiProcess -and !$apiProcess.HasExited) { Stop-Process -Id $apiProcess.Id; $apiProcess.WaitForExit() }
+        # These databases have random test-only names generated above; no application database is dropped.
+        Sql 'postgres' "DROP DATABASE IF EXISTS $testDb WITH (FORCE)" | Out-Null
+        Sql 'postgres' "DROP DATABASE IF EXISTS $migrationDb WITH (FORCE)" | Out-Null
+    }
+    $env:PGPASSWORD=$oldPassword
+    $env:ConnectionStrings__RoadWorks=$oldConnection
+    $env:ASPNETCORE_ENVIRONMENT=$oldEnvironment
+}

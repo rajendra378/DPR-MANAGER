@@ -1,0 +1,143 @@
+@baseUrl = http://localhost:5000
+
+### Browse all stored DPRs, newest first (25 per page by default)
+GET {{baseUrl}}/api/dpr/records
+
+### Find saved reports for a particular date and project
+GET {{baseUrl}}/api/dpr/records?date=2026-12-18&projectId=1&page=1&pageSize=25
+
+### Retrieve a read-only report with labels (use an id from the list)
+GET {{baseUrl}}/api/dpr/records/1
+
+### Unknown stored report returns 404
+GET {{baseUrl}}/api/dpr/records/999999
+
+### All entry selections
+GET {{baseUrl}}/api/masters
+
+### Register an external company (use returned id below)
+POST {{baseUrl}}/api/masters/companies
+Content-Type: application/json
+
+{"name":"Partner Transport","type":"EXTERNAL"}
+
+### Register a vehicle with its owning company
+POST {{baseUrl}}/api/masters/machines
+Content-Type: application/json
+
+{"name":"AP-01-1234","type":"KM","companyId":1}
+
+### Register project
+POST {{baseUrl}}/api/masters/projects
+Content-Type: application/json
+
+{"name":"Road widening"}
+
+### Register location
+POST {{baseUrl}}/api/masters/locations
+Content-Type: application/json
+
+{"name":"39+700","projectId":1}
+
+### Register a second endpoint for section work
+POST {{baseUrl}}/api/masters/locations
+Content-Type: application/json
+
+{"name":"49+380","projectId":1}
+
+### Register recording identity (does not create a login credential)
+POST {{baseUrl}}/api/masters/recorders
+Content-Type: application/json
+
+{"name":"Site recorder"}
+
+### Register engineer
+POST {{baseUrl}}/api/masters/persons
+Content-Type: application/json
+
+{"name":"Site engineer","type":"ENGINEER"}
+
+### Save complete draft DPR (use actual master IDs)
+PUT {{baseUrl}}/api/dpr
+Content-Type: application/json
+
+{
+  "reportDate":"2026-12-20","projectId":1,"preparedBy":1,"remarks":"Daily work",
+  "rows":[{
+    "machineId":1,"shift":"MORNING","workingDay":1,"totalTrips":5,
+    "issue":false,"companyId":1,"locationId":1,"endLocationId":2,"workDescription":"Material transport between locations",
+    "startingReading":100,"closingReading":140.125,
+    "dieselMorningLitres":12.5,"dieselNightLitres":18.25
+  }]
+}
+
+### Read-back includes dieselMorningLitres, dieselNightLitres and server-computed dieselTotalLitres
+GET {{baseUrl}}/api/dpr?projectId=1&date=2026-12-20
+
+### Reload saved DPR
+GET {{baseUrl}}/api/dpr?projectId=1&date=2026-12-20
+
+### Missing report returns 404
+GET {{baseUrl}}/api/dpr?projectId=999999&date=2026-12-20
+
+### Delivery
+POST {{baseUrl}}/api/diesel/restocks
+Content-Type: application/json
+
+{"transactionDate":"2026-12-20","quantityLitres":500,"supplier":"Local supplier","createdBy":1}
+
+### Shift-specific diesel issue (NIGHT is displayed as Evening / Night)
+POST {{baseUrl}}/api/diesel
+Content-Type: application/json
+
+{"issueDate":"2026-12-20","machineId":1,"shift":"NIGHT","quantityLitres":25.125,"issuedBy":1,"remarks":"Night fill"}
+
+### Issues and stored daily total
+GET {{baseUrl}}/api/diesel?date=2026-12-20
+
+### Available stock
+GET {{baseUrl}}/api/diesel/stock
+
+### Invalid quantity returns 400
+POST {{baseUrl}}/api/diesel
+Content-Type: application/json
+
+{"issueDate":"2026-12-20","machineId":1,"shift":"MORNING","quantityLitres":-1,"issuedBy":1}
+
+### Register a named location
+POST {{baseUrl}}/api/masters/locations
+Content-Type: application/json
+
+{"name":"36 BA","projectId":1}
+
+### Whole-day readings with multiple sections and partial company allocations
+### PUT replaces the complete draft; include every vehicle entry you want to retain.
+PUT {{baseUrl}}/api/dpr
+Content-Type: application/json
+
+{
+  "reportDate":"2026-12-18","projectId":1,"preparedBy":1,
+  "rows":[{
+    "machineId":1,"shift":"DAILY","workStatus":"WORKING",
+    "workingDay":null,"totalTrips":null,"issue":false,
+    "workDescription":"SG top and box culvert work",
+    "startingReading":9350.2,"closingReading":9361.3,
+    "locations":[
+      {"locationId":1,"endLocationId":2,"side":"RHS","shift":null},
+      {"locationId":2,"side":"LHS","shift":"NIGHT"}
+    ],
+    "allocations":[{"companyId":1,"quantity":1.7,"remarks":"Partial reported hours"}],
+    "otherRemarks":"Keep original source notes here. Remaining hours are unallocated."
+  },{
+    "machineId":2,"shift":"DAILY","workStatus":"BREAKDOWN",
+    "workingDay":null,"totalTrips":null,"issue":false,
+    "startingReading":null,"closingReading":null,
+    "locations":[],"allocations":[],"otherRemarks":"BD FULL"
+  }]
+}
+
+### Historical daily fuel quantity with no known shift (not a duplicate of split issues)
+POST {{baseUrl}}/api/diesel
+Content-Type: application/json
+
+{"issueDate":"2026-12-18","machineId":2,"shift":null,"quantityLitres":70,"issuedBy":1,"remarks":"Shift not given in source DPR"}

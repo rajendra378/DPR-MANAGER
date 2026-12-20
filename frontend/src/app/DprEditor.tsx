@@ -1,0 +1,119 @@
+import { useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
+import { api, ApiError, today, litres } from './operationsApi';
+import type { Masters, Row, Report, Lookup, DieselDay } from './operationsApi';
+
+function Options({ items, blank = 'Select...' }: { items: Lookup[]; blank?: string }) {
+  return <><option value="">{blank}</option>{items.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}</>;
+}
+function Shifts() { return <><option value="MORNING">Morning</option><option value="NIGHT">Evening / Night</option></>; }
+const numberOrNull = (value: string) => value === '' ? null : Number(value);
+
+export function Dpr({ m }: { m: Masters }) {
+  const [date, setDate] = useState(today), [project, setProject] = useState(m.projects[0]?.id || 0), [recorder, setRecorder] = useState(m.users[0]?.id || 0);
+  const [remarks, setRemarks] = useState(''), [rows, setRows] = useState<Row[]>([]), [status, setStatus] = useState('DRAFT');
+  const [busy, setBusy] = useState(false), [loaded, setLoaded] = useState(false), [dirty, setDirty] = useState(false);
+  const [message, setMessage] = useState(''), [error, setError] = useState(''), [retry, setRetry] = useState(0);
+  const [diesel, setDiesel] = useState<DieselDay | null>(null), [dieselError, setDieselError] = useState('');
+  const company = (id: number) => m.companies.find(c => c.id === m.machines.find(v => v.id === id)?.companyId);
+  const locations = m.locations.filter(l => l.projectId === project);
+  useEffect(() => {
+    const abort = new AbortController();
+    setRows([]); setRemarks(''); setStatus('DRAFT'); setLoaded(false); setDirty(false); setError(''); setMessage(''); setBusy(false);
+    if (!project) return () => abort.abort();
+    setBusy(true);
+    api<Report>(`dpr?projectId=${project}&date=${date}`, 'GET', undefined, abort.signal).then(r => {
+      setRows(r.rows); setRemarks(r.remarks || ''); setRecorder(r.preparedBy); setStatus(r.status); setLoaded(true); setMessage('Saved DPR loaded.');
+    }).catch(e => {
+      if (abort.signal.aborted) return;
+      if (e instanceof ApiError && e.status === 404) { setLoaded(true); setMessage('New DPR - add vehicles below.'); } else setError(e.message);
+    }).finally(() => { if (!abort.signal.aborted) setBusy(false); });
+    return () => abort.abort();
+  }, [project, date, retry]);
+  useEffect(() => {
+    const abort = new AbortController(); setDiesel(null); setDieselError('');
+    api<DieselDay>(`diesel?date=${date}`, 'GET', undefined, abort.signal).then(setDiesel).catch(e => { if (!abort.signal.aborted) setDieselError(e.message); });
+    return () => abort.abort();
+  }, [date, retry]);
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => { if (dirty) event.preventDefault(); };
+    window.addEventListener('beforeunload', warn); return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+  const canChange = () => !dirty || window.confirm('Discard unsaved DPR changes?');
+  const update = (index: number, change: Partial<Row>) => { setRows(previous => previous.map((r, i) => i === index ? { ...r, ...change } : r)); setDirty(true); setMessage(''); };
+  function add(type: string) {
+    const v = m.machines.find(v => company(v.id)?.type === type); if (!v) return;
+    setRows([...rows, { machineId: v.id, shift: 'DAILY', workingDay: null, totalTrips: null, issue: false, issueDescription: null, otherRemarks: null, engineerId: null, supervisorId: null, companyId: null, locationId: null, endLocationId: null, workDescription: '', startingReading: null, closingReading: null, workStatus: 'WORKING', locations: [], allocations: [], dieselMorningLitres: null, dieselNightLitres: null, dieselTotalLitres: null }]);
+    setDirty(true); setMessage('');
+  }
+  async function save(e: FormEvent) {
+    e.preventDefault(); setBusy(true); setError(''); setMessage('');
+    try {
+      const r = await api<Report>('dpr', 'PUT', { reportDate: date, projectId: project, preparedBy: recorder, remarks, rows: rows.map(row => ({ ...row, locationId: null, endLocationId: null })) });
+      setRows(r.rows); setStatus(r.status); setDirty(false); setMessage('DPR saved successfully.');
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+  return <form onSubmit={save} data-dirty={dirty}>
+    <section className="panel"><div className="section-heading"><div><h2>Daily progress report</h2><p>Record readings once. Add all worked locations and company allocations to the same entry.</p></div><span className="badge">{status}</span></div>
+      <div className="form-grid"><label>Report date<input type="date" required value={date} disabled={busy} onChange={e => { if (e.target.value && canChange()) setDate(e.target.value); }} /></label>
+        <label>Project<select required value={project || ''} disabled={busy} onChange={e => { if (canChange()) setProject(Number(e.target.value)); }}><Options items={m.projects} /></select></label>
+        <label>Prepared by<select required value={recorder || ''} disabled={busy || status !== 'DRAFT'} onChange={e => { setRecorder(Number(e.target.value)); setDirty(true); }}><Options items={m.users} /></select></label></div>
+      <p>Use Whole day for combined readings; use separate Morning/Night entries only when their readings are known. Blank days/trips mean not recorded.</p>
+    </section>
+    {error && <p className="notice error" role="alert">{error} {!loaded && <button type="button" onClick={() => setRetry(r => r + 1)}>Retry</button>}</p>}
+    {message && <p className="notice" role="status">{message}</p>}{busy && <p role="status">Loading or saving DPR...</p>}
+    {dieselError && <p className="notice error" role="alert">Diesel totals unavailable: {dieselError}</p>}
+    {!project && <p className="notice">Create a project in Setup to begin.</p>}
+    <fieldset disabled={busy || !loaded || status !== 'DRAFT'}>
+      {['OWN', 'EXTERNAL'].map(type => <section className="panel" key={type}>
+        <div className="section-heading"><h2>{type === 'OWN' ? 'Our own vehicles' : 'Other companies’ vehicles'}</h2><button type="button" onClick={() => add(type)} disabled={!m.machines.some(v => company(v.id)?.type === type)}>+ Add vehicle entry</button></div>
+        <div className="table-scroll"><table className="dpr-table"><thead><tr>{['Vehicle / Owner', 'Period / Status', 'Locations / Sections', 'Work description', 'S.R / C.R / Total', 'Days / Trips', 'Company allocations', 'Diesel (Morning / Evening / Total)', 'People / Remarks', ''].map((h, i) => <th key={i}>{h}</th>)}</tr></thead><tbody>
+          {rows.map((r, i) => {
+            if (company(r.machineId)?.type !== type) return null;
+            const total = r.startingReading === null || r.closingReading === null ? null : r.closingReading - r.startingReading;
+            const unit = m.machines.find(v => v.id === r.machineId)?.type === 'KM' ? 'km' : 'hrs';
+            const allocated = r.allocations.reduce((sum, a) => sum + a.quantity, 0);
+            return <tr key={i}>
+              <td><select aria-label={`Vehicle ${i + 1}`} required value={r.machineId} onChange={e => update(i, { machineId: Number(e.target.value) })}><Options items={m.machines.filter(v => company(v.id)?.type === type)} /></select><p>{company(r.machineId)?.name}</p></td>
+              <td><label>Period<select aria-label={`Shift ${i + 1}`} value={r.shift} onChange={e => update(i, { shift: e.target.value })}><option value="DAILY">Whole day (combined)</option><Shifts /></select></label>
+                <label>Status<select aria-label={`Work status ${i + 1}`} value={r.workStatus} onChange={e => update(i, { workStatus: e.target.value })}><option value="WORKING">Working</option><option value="BREAKDOWN">Breakdown (BD)</option><option value="NO_WORK">No work</option></select></label><small>For BD/no work, leave readings blank or unchanged, days/trips blank or zero, and give a reason.</small></td>
+              <td className="work-details">{r.locations.map((l, j) => <div className="entry-detail" key={j}>
+                <label>Location / From<select aria-label={`From location ${i + 1}.${j + 1}`} required value={l.locationId || ''} onChange={e => update(i, { locations: r.locations.map((x, n) => n === j ? { ...x, locationId: Number(e.target.value), endLocationId: x.endLocationId === Number(e.target.value) ? null : x.endLocationId } : x) })}><Options items={locations} /></select></label>
+                <label>To (optional)<select aria-label={`To location ${i + 1}.${j + 1}`} value={l.endLocationId || ''} onChange={e => update(i, { locations: r.locations.map((x, n) => n === j ? { ...x, endLocationId: numberOrNull(e.target.value) } : x) })}><Options items={locations.filter(x => x.id !== l.locationId)} blank="None - single point" /></select></label>
+                <label>Road side<select aria-label={`Side ${i + 1}.${j + 1}`} value={l.side || ''} onChange={e => update(i, { locations: r.locations.map((x, n) => n === j ? { ...x, side: e.target.value || null } : x) })}><option value="">Unspecified</option><option>LHS</option><option>RHS</option><option value="BOTH">Both</option></select></label>
+                <label>Location shift<select aria-label={`Location shift ${i + 1}.${j + 1}`} value={l.shift || ''} onChange={e => update(i, { locations: r.locations.map((x, n) => n === j ? { ...x, shift: e.target.value || null } : x) })}><option value="">Not specified</option><Shifts /></select></label>
+                <small>{l.endLocationId ? 'Between' : 'At'} {locations.find(x => x.id === l.locationId)?.name}{l.endLocationId ? ` and ${locations.find(x => x.id === l.endLocationId)?.name}` : ''} {l.side}</small>
+                <button type="button" onClick={() => update(i, { locations: r.locations.filter((_, n) => n !== j) })}>Remove location</button>
+              </div>)}<button type="button" onClick={() => update(i, { locations: [...r.locations, { locationId: locations[0]?.id || 0, endLocationId: null, side: null, shift: null }] })}>+ Add location</button></td>
+              <td><textarea aria-label={`Work description ${i + 1}`} required={r.workStatus === 'WORKING'} maxLength={4000} value={r.workDescription || ''} onChange={e => update(i, { workDescription: e.target.value || null })} /></td>
+              <td><label>Starting reading<input aria-label={`Starting reading ${i + 1}`} type="number" min="0" step="0.001" required={r.workStatus === 'WORKING'} value={r.startingReading ?? ''} onChange={e => update(i, { startingReading: numberOrNull(e.target.value) })} /></label>
+                <label>Closing reading<input aria-label={`Closing reading ${i + 1}`} type="number" min={r.startingReading ?? 0} step="0.001" required={r.workStatus === 'WORKING'} value={r.closingReading ?? ''} onChange={e => update(i, { closingReading: numberOrNull(e.target.value) })} /></label><strong>{total === null ? 'Not recorded' : `${litres(total)} ${unit}`}</strong></td>
+              <td><label>Working days<select aria-label={`Working day ${i + 1}`} value={r.workingDay ?? ''} onChange={e => update(i, { workingDay: numberOrNull(e.target.value) })}><option value="">Not recorded</option>{(r.shift === 'DAILY' ? [0, 0.5, 1, 1.5, 2] : [0, 0.5, 1]).map(v => <option key={v}>{v}</option>)}</select></label>
+                <label>Total trips<input aria-label={`Trips ${i + 1}`} type="number" min="0" step="1" value={r.totalTrips ?? ''} onChange={e => update(i, { totalTrips: numberOrNull(e.target.value) })} /></label></td>
+              <td className="work-details"><label>Work for (if known)<select aria-label={`Work company ${i + 1}`} value={r.companyId || ''} onChange={e => update(i, { companyId: numberOrNull(e.target.value) })}><Options items={m.companies} blank="Not specified / see allocations" /></select></label>
+                {r.allocations.map((a, j) => <div className="entry-detail" key={j}><label>Company<select aria-label={`Allocation company ${i + 1}.${j + 1}`} required value={a.companyId || ''} onChange={e => update(i, { allocations: r.allocations.map((x, n) => n === j ? { ...x, companyId: Number(e.target.value) } : x) })}><Options items={m.companies} /></select></label>
+                  <label>Allocated {unit}<input aria-label={`Allocation quantity ${i + 1}.${j + 1}`} type="number" min="0" step="0.001" required value={a.quantity} onChange={e => update(i, { allocations: r.allocations.map((x, n) => n === j ? { ...x, quantity: Number(e.target.value) } : x) })} /></label>
+                  <label>Trips (optional)<input type="number" min="0" step="1" value={a.trips ?? ''} onChange={e => update(i, { allocations: r.allocations.map((x, n) => n === j ? { ...x, trips: numberOrNull(e.target.value) } : x) })} /></label>
+                  <label>Shift<select value={a.shift || ''} onChange={e => update(i, { allocations: r.allocations.map((x, n) => n === j ? { ...x, shift: e.target.value || null } : x) })}><option value="">Not specified</option><Shifts /></select></label>
+                  <label>Allocation notes<input value={a.remarks || ''} onChange={e => update(i, { allocations: r.allocations.map((x, n) => n === j ? { ...x, remarks: e.target.value || null } : x) })} /></label>
+                  <button type="button" onClick={() => update(i, { allocations: r.allocations.filter((_, n) => n !== j) })}>Remove allocation</button></div>)}
+                <button type="button" disabled={r.workStatus !== 'WORKING'} onClick={() => update(i, { allocations: [...r.allocations, { companyId: m.companies[0]?.id || 0, quantity: 0, trips: null, shift: null, remarks: null }] })}>+ Add allocation</button>
+                {total !== null && <p>{litres(allocated)} {unit} allocated; {litres(total - allocated)} {unit} unallocated.</p>}</td>
+            <td className="dpr-diesel-cell"><label>Morning (L)<input aria-label={`Morning diesel ${i + 1}`} type="number" min="0" step="0.001" value={r.dieselMorningLitres ?? ''} onChange={e => update(i, { dieselMorningLitres: numberOrNull(e.target.value) })} /></label>
+              <label>Evening / Night (L)<input aria-label={`Evening diesel ${i + 1}`} type="number" min="0" step="0.001" value={r.dieselNightLitres ?? ''} onChange={e => update(i, { dieselNightLitres: numberOrNull(e.target.value) })} /></label>
+              <strong>Total: {r.dieselMorningLitres === null && r.dieselNightLitres === null ? 'Not recorded' : `${litres((r.dieselMorningLitres ?? 0) + (r.dieselNightLitres ?? 0))} L`}</strong>
+              <small className="block">Saved with this vehicle and deducted from diesel stock.</small></td>
+              <td><label>Engineer<select value={r.engineerId || ''} onChange={e => update(i, { engineerId: numberOrNull(e.target.value) })}><Options items={m.persons.filter(p => p.type === 'ENGINEER')} /></select></label>
+                <label>Supervisor<select value={r.supervisorId || ''} onChange={e => update(i, { supervisorId: numberOrNull(e.target.value) })}><Options items={m.persons.filter(p => p.type === 'SUPERVISOR')} /></select></label>
+                <label className="inline"><input type="checkbox" checked={r.issue} onChange={e => update(i, { issue: e.target.checked })} />Issue</label>
+                <label>Issue details<input required={r.issue} maxLength={4000} value={r.issueDescription || ''} onChange={e => update(i, { issueDescription: e.target.value || null })} /></label>
+                <label>Remarks / BD or no-work reason<textarea aria-label={`Remarks ${i + 1}`} required={r.workStatus !== 'WORKING' && !r.issueDescription} maxLength={4000} value={r.otherRemarks || ''} onChange={e => update(i, { otherRemarks: e.target.value || null })} /></label></td>
+              <td><button type="button" onClick={() => { setRows(rows.filter((_, n) => n !== i)); setDirty(true); }}>Remove entry</button></td>
+            </tr>;
+          })}
+        </tbody></table></div>{!rows.some(r => company(r.machineId)?.type === type) && <p className="empty">No entries. Add a vehicle above, or register one in Setup.</p>}
+      </section>)}
+      <section className="panel"><label>Report remarks<textarea value={remarks} onChange={e => { setRemarks(e.target.value); setDirty(true); }} /></label><div className="section-heading"><p>{new Set(rows.map(r => r.machineId)).size} vehicles</p><button className="primary" disabled={!rows.length || !recorder}>Save daily DPR</button></div></section>
+    </fieldset>
+  </form>;
+}

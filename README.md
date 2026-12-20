@@ -1,0 +1,103 @@
+# RoadWorks Fleet & DPR Management System
+
+Construction fleet, daily DPR, diesel inventory, vendor payments, invoices, and audit history.
+
+## Initial stack
+
+- Frontend: React + TypeScript + Vite
+- Backend: ASP.NET Core Web API (.NET 11)
+- Database: PostgreSQL
+- Authentication: ASP.NET Core authentication (to be implemented in Phase 1)
+
+## Repository layout
+
+```text
+frontend/       React application
+backend/        ASP.NET Core API
+database/       PostgreSQL schema and seed scripts
+docs/           Architecture and workflow notes
+```
+
+## First milestone
+
+Login → register vendor/machine → create daily DPR → enter morning/night shifts → calculate readings and working days → save DPR.
+
+## Local development
+
+### Frontend
+
+```powershell
+cd frontend
+npm.cmd install
+npm.cmd run dev
+```
+
+### Backend
+
+```powershell
+dotnet restore backend/RoadWorks.Api
+dotnet run --project backend/RoadWorks.Api -- --urls http://localhost:5000 --environment Development
+```
+
+The API exposes `GET /health`. In Development, OpenAPI is available at `/openapi/v1.json`.
+
+### Database
+
+Create a PostgreSQL database named `roadworks` and run `database/schema.sql` after PostgreSQL is available on the command line.
+
+## DPR and diesel entry
+
+### View and verify saved records
+
+Open the **Stored DPRs** tab (the fourth tab). It reads saved records from PostgreSQL, not unsaved entry-form values.
+
+1. Leave the filters blank to browse all previous DPRs, newest first.
+2. Select a **DPR date** to find reports for that exact day, and optionally choose a **Project**.
+3. Click **View DPR** to open a read-only report with own/external vehicles, locations and road sides, readings and totals, working days/trips, company allocations, people, issues, and remarks.
+4. Review the separate diesel section for that date. Vehicle fuel is labelled as all-project usage for the selected vehicles; it is not claimed to be exclusive to the report project.
+5. Use **Refresh saved records** after saving elsewhere. **Show all dates and projects** clears the filters; Previous/Next navigates the list.
+
+Empty results are shown explicitly. Older records remain visible even if their project, vehicle, company or recorder is inactive. This view does not approve or modify records; use Daily DPR to edit drafts. No database migration is needed for this tab.
+
+API: `GET /api/dpr/records?date=YYYY-MM-DD&projectId=1&page=1&pageSize=25` (all filters optional) and `GET /api/dpr/records/{id}`.
+
+- **Setup:** register companies (Own/External), vehicles and owners, projects, locations, and recorders. Engineers/supervisors are optional. Recorders have login disabled; authentication remains unfinished.
+- **Daily DPR:** own/external tables have the same fields. Choose **Whole day** for combined readings, or Morning/Night when separate readings are known. Never mix whole-day and shift entries for a vehicle/date. Only drafts can be edited.
+- **Vehicle diesel in Daily DPR:** every vehicle row has **Morning (L)**, **Evening/Night (L)** and a calculated **Total**. The total is stored as morning + evening/night, saved with the DPR vehicle, and synchronized into the diesel register as DPR-linked issues. Editing a draft replaces its linked fuel entries; clearing both fields removes them. The API checks available diesel stock before saving.
+- **Locations:** register chainages such as `39+700` (three digits after `+`) or names such as `36 BA`. Add any number of points/sections under one reading pair. One endpoint means work at that point; two mean work between them. Each section has optional LHS/RHS/Both and shift. Endpoints must belong to the project; either direction is supported.
+- **Readings:** recorded once per entry, irrespective of location count. Hours/km are calculated as closing minus starting. Location distances are not substituted for meter readings.
+- **Status:** Working requires readings, a description and at least one location. Breakdown/No work allows blank readings, no location and no description, but requires a reason such as `BD FULL`. It cannot record positive work, days or trips. If readings are supplied, they must be equal.
+- **Missing values:** blank working days/trips are stored as NULL (not reported), distinct from zero. Do not invent working days or readings from historical sheets.
+- **Company allocations:** record reported company hours/km, optional trips, shift and notes without needing separate meter readings. Partial allocation is allowed; the screen shows the unallocated balance. Allocations cannot exceed total hours/km or known total trips. Keep ambiguous source notes in remarks.
+- **Diesel:** record stock deliveries, then issues by date/vehicle. For known morning/night splits, save each issue separately. If the source only gives a daily quantity, select **Not specified** (`shift: null`). These litres remain part of the persisted daily total and have a separate unspecified-shift subtotal. Do not add a second daily issue for quantities already entered by shift. Zero diesel means no issue record.
+- **DPR diesel column:** displays that vehicle's all-shift/all-project diesel for the date from the independent register; it does not create another fuel issue. Editing DPR work preserves diesel history.
+- **Stock/totals:** stock includes all dates and cannot be overdrawn through the API, including concurrent issues. A database trigger maintains daily totals for inserts, corrections and deletions. Quantities/readings support three decimal places.
+
+### Upgrade an existing database
+
+Back up first. Apply only missing migrations in order with `psql -v ON_ERROR_STOP=1 -d roadworks -f <migration-file>`:
+
+1. [001: vehicle ownership and diesel totals](database/migrations/001_vehicle_ownership_diesel.sql)
+2. [002: work location ranges](database/migrations/002_work_location_range.sql)
+3. [003: flexible DPR entries](database/migrations/003_flexible_dpr.sql)
+4. [004: per-vehicle DPR diesel](database/migrations/004_dpr_vehicle_diesel.sql)
+
+Use [schema.sql](database/schema.sql) only for an empty database; do not rerun migrations. Migration 001 assigns existing vehicles to an Own company; review ownership. Migration 003 preserves meter readings and backfills location lists, including recognized LHS/RHS/BOTH values. Migration 004 leaves old fuel records as manual and does not guess DPR fuel. Original remarks remain intact; company allocations are not guessed from free text.
+
+API work rows now contain `locations` and `allocations` arrays plus `workStatus`. The legacy scalar `locationId`/`endLocationId` request remains accepted when `locations` is omitted. Use `DAILY` for combined readings; nested location/allocation shifts are MORNING, NIGHT or null. New diesel issues accept null shift when the source does not specify it.
+
+Configure `ConnectionStrings:RoadWorks` through user secrets or `ConnectionStrings__RoadWorks`, not source control. The current application is a local foundation without authentication/authorization.
+
+### Verification
+
+```powershell
+dotnet build backend/RoadWorks.Api
+cd frontend
+npm.cmd run build
+cd ..
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/verify-operations.ps1
+```
+
+The integration script creates randomly named disposable PostgreSQL databases, starts the API on port 5081, checks DPR/diesel workflows and concurrent stock protection, then removes its test databases. It also verifies the migration if the configured database still has the original schema. It does not change application records. PostgreSQL create-database permission is required. Example requests are in [operations.http](backend/RoadWorks.Api/operations.http).
+
+

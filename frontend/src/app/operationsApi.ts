@@ -1,0 +1,19 @@
+export type Lookup = { id: number; name: string; type?: string; companyId?: number; projectId?: number };
+export type Masters = { companies: Lookup[]; machines: Lookup[]; projects: Lookup[]; locations: Lookup[]; users: Lookup[]; persons: Lookup[] };
+export type WorkLocation = { locationId: number; endLocationId: number | null; side: string | null; shift: string | null };
+export type WorkAllocation = { companyId: number; quantity: number; trips: number | null; shift: string | null; remarks: string | null };
+export type Row = { machineId: number; shift: string; workingDay: number | null; totalTrips: number | null; issue: boolean; issueDescription: string | null; otherRemarks: string | null; engineerId: number | null; supervisorId: number | null; companyId: number | null; locationId: number | null; endLocationId: number | null; workDescription: string | null; startingReading: number | null; closingReading: number | null; workStatus: string; locations: WorkLocation[]; allocations: WorkAllocation[]; dieselMorningLitres: number | null; dieselNightLitres: number | null; dieselTotalLitres: number | null };
+export type Report = { id: number; reportDate: string; projectId: number; preparedBy: number; remarks: string | null; status: string; rows: Row[] };
+export type DieselIssue = { id: number; machineId: number; machineName: string; companyName: string; companyType: string; shift: string | null; quantityLitres: number; remarks: string | null };
+export type DieselDay = { totalLitres: number; morningLitres: number; nightLitres: number; unknownLitres: number; issues: DieselIssue[] };
+export const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+export const litres = (n: number) => (Math.abs(n) < 0.0005 ? 0 : n).toLocaleString(undefined, { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+export class ApiError extends Error { constructor(message: string, public status: number) { super(message); } }
+export async function api<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(`/api/${path}`, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined, signal });
+  if (!response.ok) {
+    const p = await response.json().catch(() => ({}));
+    throw new ApiError(p.detail || (p.errors ? Object.values(p.errors).flat().join(' ') : p.title) || `Request failed (${response.status})`, response.status);
+  }
+  return response.json();
+}

@@ -1,0 +1,67 @@
+using Microsoft.AspNetCore.Mvc;
+using RoadWorks.Api.Contracts;
+using RoadWorks.Api.Services;
+
+namespace RoadWorks.Api.Controllers;
+
+[ApiController]
+[Route("api")]
+public sealed class OperationsController(IOperationsService service) : ControllerBase
+{
+    [HttpGet("masters")]
+    [EndpointSummary("List companies, vehicles and daily-entry selections")]
+    public async Task<ActionResult<Masters>> Masters(CancellationToken ct) => Ok(await service.Masters(ct));
+
+    [HttpPost("masters/{kind}")]
+    [EndpointSummary("Register a company, vehicle, project or location")]
+    public async Task<ActionResult<Lookup>> CreateMaster(string kind, MasterRequest request, CancellationToken ct)
+    {
+        var result=await service.CreateMaster(kind,request,ct);
+        return Created("/api/masters",result);
+    }
+    [HttpGet("dpr")]
+    [EndpointSummary("Load a project's daily DPR")]
+    public async Task<ActionResult<DprResponse>> GetDpr(long projectId, DateOnly date, CancellationToken ct)
+    {
+        var report=await service.GetDpr(projectId,date,ct);
+        return report is null ? NotFound() : Ok(report);
+    }
+    [HttpGet("dpr/records")]
+    [EndpointSummary("Browse saved DPRs, optionally filtered by exact date and project")]
+    public async Task<ActionResult<StoredDprPage>> StoredDprs(CancellationToken ct, DateOnly? date=null, long? projectId=null, int page=1, int pageSize=25)
+        => Ok(await service.StoredDprs(date,projectId,page,pageSize,ct));
+
+    [HttpGet("dpr/records/{id:long}")]
+    [EndpointSummary("Read saved DPR details with historical vehicle ownership and master labels")]
+    public async Task<ActionResult<StoredDprDetail>> StoredDpr(long id,CancellationToken ct)
+    {
+        var result=await service.StoredDpr(id,ct);
+        return result is null ? NotFound() : Ok(result);
+    }
+    [HttpPut("dpr")]
+    [EndpointSummary("Save a complete draft DPR, including own and external vehicles")]
+    public async Task<ActionResult<DprResponse>> SaveDpr(SaveDprRequest request,CancellationToken ct) => Ok(await service.SaveDpr(request,ct));
+
+    [HttpGet("diesel")]
+    [EndpointSummary("Read daily diesel issues and persisted total with shift breakdown")]
+    public async Task<ActionResult<DieselDayResponse>> Diesel(DateOnly date,CancellationToken ct) => Ok(await service.DieselDay(date,ct));
+
+    [HttpPost("diesel")]
+    [EndpointSummary("Record diesel issued to a vehicle in a morning or night shift")]
+    public async Task<ActionResult<DieselResponse>> Issue(DieselRequest request,CancellationToken ct)
+    {
+        var result=await service.IssueDiesel(request,ct);
+        return Created($"/api/diesel?date={result.IssueDate:yyyy-MM-dd}",result);
+    }
+    [HttpGet("diesel/stock")]
+    [EndpointSummary("Read available diesel stock")]
+    public async Task<ActionResult<StockResponse>> Stock(CancellationToken ct) => Ok(await service.Stock(ct));
+
+    [HttpPost("diesel/restocks")]
+    [EndpointSummary("Record a diesel delivery")]
+    public async Task<ActionResult> Restock(RestockRequest request,CancellationToken ct)
+    {
+        var id=await service.Restock(request,ct);
+        return Created("/api/diesel/stock",new { id });
+    }
+}

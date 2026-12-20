@@ -1,0 +1,313 @@
+-- RoadWorks Fleet & DPR Management System
+-- Initial schema for an EMPTY database, based on the approved diagram.
+-- This is not an upgrade script: IF NOT EXISTS does not migrate existing tables.
+-- Approval locking, audit writes and payment calculations require backend services.
+-- Calculated fields are stored by backend services after validation.
+
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS persons (
+    person_id BIGSERIAL PRIMARY KEY,
+    person_name VARCHAR(200) NOT NULL,
+    role VARCHAR(30) NOT NULL CHECK (role IN ('ENGINEER', 'SUPERVISOR', 'OPERATOR', 'OTHER')),
+    phone VARCHAR(40),
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS users (
+    user_id BIGSERIAL PRIMARY KEY,
+    person_id BIGINT REFERENCES persons(person_id),
+    username VARCHAR(100) NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    role VARCHAR(30) NOT NULL CHECK (role IN ('ADMIN', 'ENGINEER', 'SUPERVISOR', 'OPERATOR', 'VIEWER')),
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS companies (
+    company_id BIGSERIAL PRIMARY KEY,
+    company_name VARCHAR(200) NOT NULL,
+    company_type VARCHAR(20) NOT NULL CHECK (company_type IN ('OWN', 'EXTERNAL')),
+    contact_details TEXT,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS vendors (
+    vendor_id BIGSERIAL PRIMARY KEY,
+    vendor_name VARCHAR(200) NOT NULL,
+    contact_person VARCHAR(200),
+    phone VARCHAR(40),
+    address TEXT,
+    bank_details TEXT,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS machines (
+    machine_id BIGSERIAL PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES companies(company_id),
+    machine_name_or_number VARCHAR(200) NOT NULL,
+    machine_type VARCHAR(100),
+    measurement_type VARCHAR(10) NOT NULL CHECK (measurement_type IN ('HOURS', 'KM')),
+    vendor_id BIGINT REFERENCES vendors(vendor_id),
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS projects (
+    project_id BIGSERIAL PRIMARY KEY,
+    project_name VARCHAR(200) NOT NULL,
+    client_name VARCHAR(200),
+    start_date DATE,
+    end_date DATE,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CHECK (end_date IS NULL OR start_date IS NULL OR end_date >= start_date)
+);
+
+CREATE TABLE IF NOT EXISTS locations (
+    location_id BIGSERIAL PRIMARY KEY,
+    project_id BIGINT NOT NULL REFERENCES projects(project_id),
+    location_name VARCHAR(200) NOT NULL,
+    chainage_or_reference VARCHAR(200),
+    side VARCHAR(20),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS hire_contracts (
+    contract_id BIGSERIAL PRIMARY KEY,
+    machine_id BIGINT NOT NULL REFERENCES machines(machine_id),
+    vendor_id BIGINT NOT NULL REFERENCES vendors(vendor_id),
+    monthly_rent NUMERIC(14, 2) NOT NULL DEFAULT 0 CHECK (monthly_rent >= 0),
+    billing_basis VARCHAR(20) NOT NULL CHECK (billing_basis IN ('MONTHLY', 'DAILY', 'HOURLY', 'KM')),
+    divisor_rule VARCHAR(20) CHECK (divisor_rule IN ('CALENDAR_DAYS', 'FIXED_30')),
+    hourly_rate NUMERIC(14, 4) CHECK (hourly_rate >= 0),
+    km_rate NUMERIC(14, 4) CHECK (km_rate >= 0),
+    repair_payment_rule TEXT,
+    holiday_payment_rule TEXT,
+    no_work_payment_rule TEXT,
+    start_date DATE NOT NULL,
+    end_date DATE,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CHECK (end_date IS NULL OR end_date >= start_date)
+);
+
+CREATE TABLE IF NOT EXISTS daily_reports (
+    report_id BIGSERIAL PRIMARY KEY,
+    report_date DATE NOT NULL,
+    project_id BIGINT NOT NULL REFERENCES projects(project_id),
+    prepared_by BIGINT NOT NULL REFERENCES users(user_id),
+    status VARCHAR(20) NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'SUBMITTED', 'APPROVED')),
+    remarks TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (project_id, report_date),
+    UNIQUE (report_id, report_date)
+);
+
+CREATE TABLE IF NOT EXISTS machine_daily_summaries (
+    daily_summary_id BIGSERIAL PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES companies(company_id),
+    report_id BIGINT NOT NULL REFERENCES daily_reports(report_id) ON DELETE CASCADE,
+    machine_id BIGINT NOT NULL REFERENCES machines(machine_id),
+    derived_total_working_day NUMERIC(3, 1) DEFAULT 0 CHECK (derived_total_working_day IN (0.0, 0.5, 1.0, 1.5, 2.0)),
+    report_date DATE NOT NULL,
+    FOREIGN KEY (report_id, report_date) REFERENCES daily_reports(report_id, report_date),
+    UNIQUE (report_id, machine_id),
+    UNIQUE (daily_summary_id, machine_id, report_date)
+);
+
+CREATE TABLE IF NOT EXISTS machine_shift_summaries (
+    summary_id BIGSERIAL PRIMARY KEY,
+    daily_summary_id BIGINT NOT NULL REFERENCES machine_daily_summaries(daily_summary_id) ON DELETE CASCADE,
+    machine_id BIGINT NOT NULL,
+    report_date DATE NOT NULL,
+    shift VARCHAR(10) NOT NULL CHECK (shift IN ('MORNING', 'NIGHT', 'DAILY')),
+    working_day NUMERIC(2, 1) CHECK (working_day IN (0.0, 0.5, 1.0) OR (shift='DAILY' AND working_day IN (1.5,2.0))),
+    total_trips INTEGER DEFAULT 0 CHECK (total_trips >= 0),
+    issue BOOLEAN NOT NULL DEFAULT FALSE,
+    issue_description TEXT,
+    other_remarks TEXT,
+    engineer_id BIGINT REFERENCES persons(person_id),
+    supervisor_id BIGINT REFERENCES persons(person_id),
+    UNIQUE (daily_summary_id, shift),
+    UNIQUE (report_date, machine_id, shift),
+    UNIQUE (summary_id, machine_id, report_date),
+    UNIQUE (summary_id, machine_id, report_date, shift),
+    FOREIGN KEY (daily_summary_id, machine_id, report_date)
+        REFERENCES machine_daily_summaries(daily_summary_id, machine_id, report_date),
+    CHECK (issue = TRUE OR issue_description IS NULL)
+);
+
+CREATE TABLE IF NOT EXISTS company_work_entries (
+    entry_id BIGSERIAL PRIMARY KEY,
+    summary_id BIGINT NOT NULL REFERENCES machine_shift_summaries(summary_id) ON DELETE CASCADE,
+    company_id BIGINT REFERENCES companies(company_id),
+    location_id BIGINT REFERENCES locations(location_id),
+    end_location_id BIGINT REFERENCES locations(location_id),
+    CONSTRAINT ck_work_location_endpoints CHECK (end_location_id IS NULL OR end_location_id <> location_id),
+    work_status VARCHAR(20) NOT NULL DEFAULT 'WORKING' CHECK(work_status IN ('WORKING','BREAKDOWN','NO_WORK')),
+    CONSTRAINT ck_reading_pair CHECK ((starting_reading IS NULL) = (closing_reading IS NULL)),
+    CONSTRAINT ck_work_readings CHECK ((work_status='WORKING' AND starting_reading IS NOT NULL AND closing_reading IS NOT NULL) OR (work_status <> 'WORKING' AND (starting_reading IS NULL OR starting_reading=closing_reading))),
+    work_description TEXT,
+    starting_reading NUMERIC(14, 3) CHECK (starting_reading >= 0),
+    closing_reading NUMERIC(14, 3) CHECK (closing_reading >= starting_reading),
+    derived_hours_or_km NUMERIC(14, 3) GENERATED ALWAYS AS (closing_reading - starting_reading) STORED
+);
+
+CREATE TABLE work_entry_locations (
+    work_location_id BIGSERIAL PRIMARY KEY,
+    entry_id BIGINT NOT NULL REFERENCES company_work_entries(entry_id) ON DELETE CASCADE,
+    location_id BIGINT NOT NULL REFERENCES locations(location_id),
+    end_location_id BIGINT REFERENCES locations(location_id),
+    side VARCHAR(10) CHECK(side IN ('LHS','RHS','BOTH')),
+    shift VARCHAR(10) CHECK(shift IN ('MORNING','NIGHT')),
+    CHECK(end_location_id IS NULL OR end_location_id <> location_id)
+);
+CREATE INDEX idx_work_entry_locations_entry ON work_entry_locations(entry_id);
+INSERT INTO work_entry_locations(entry_id,location_id,end_location_id,side)
+SELECT e.entry_id,e.location_id,e.end_location_id,CASE WHEN l.side IN ('LHS','RHS','BOTH') THEN l.side END
+FROM company_work_entries e JOIN locations l USING(location_id);
+CREATE TABLE work_entry_allocations (
+    allocation_id BIGSERIAL PRIMARY KEY,
+    entry_id BIGINT NOT NULL REFERENCES company_work_entries(entry_id) ON DELETE CASCADE,
+    company_id BIGINT NOT NULL REFERENCES companies(company_id),
+    quantity NUMERIC(14,3) NOT NULL CHECK(quantity>=0),
+    trips INTEGER CHECK(trips>=0),
+    shift VARCHAR(10) CHECK(shift IN ('MORNING','NIGHT')),
+    remarks TEXT
+);
+CREATE INDEX idx_work_entry_allocations_entry ON work_entry_allocations(entry_id);
+CREATE TABLE IF NOT EXISTS diesel_inventory (
+    inventory_id BIGSERIAL PRIMARY KEY,
+    transaction_date DATE NOT NULL,
+    transaction_type VARCHAR(20) NOT NULL CHECK (transaction_type IN ('RESTOCK', 'ADJUSTMENT')),
+    quantity_litres NUMERIC(14, 3) NOT NULL CHECK (quantity_litres <> 0),
+    CHECK (transaction_type <> 'RESTOCK' OR quantity_litres > 0),
+    supplier VARCHAR(200),
+    invoice_number VARCHAR(100),
+    reference_number VARCHAR(100),
+    remarks TEXT,
+    created_by BIGINT NOT NULL REFERENCES users(user_id),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS diesel_issues (
+    issue_id BIGSERIAL PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES companies(company_id),
+    shift VARCHAR(10) CHECK (shift IN ('MORNING', 'NIGHT')),
+    source VARCHAR(20) NOT NULL DEFAULT 'MANUAL' CHECK (source IN ('MANUAL', 'DPR')),
+    dpr_report_id BIGINT REFERENCES daily_reports(report_id) ON DELETE CASCADE,
+    issue_date DATE NOT NULL,
+    machine_id BIGINT NOT NULL REFERENCES machines(machine_id),
+    summary_id BIGINT REFERENCES machine_shift_summaries(summary_id),
+    FOREIGN KEY (summary_id, machine_id, issue_date)
+        REFERENCES machine_shift_summaries(summary_id, machine_id, report_date),
+    FOREIGN KEY (summary_id, machine_id, issue_date, shift)
+        REFERENCES machine_shift_summaries(summary_id, machine_id, report_date, shift),
+    quantity_litres NUMERIC(14, 3) NOT NULL CHECK (quantity_litres > 0),
+    issued_by BIGINT NOT NULL REFERENCES users(user_id),
+    remarks TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS vehicle_daily_diesel (
+    report_id BIGINT NOT NULL REFERENCES daily_reports(report_id) ON DELETE CASCADE,
+    machine_id BIGINT NOT NULL REFERENCES machines(machine_id),
+    report_date DATE NOT NULL,
+    morning_litres NUMERIC(14, 3) CHECK (morning_litres >= 0),
+    night_litres NUMERIC(14, 3) CHECK (night_litres >= 0),
+    total_litres NUMERIC(14, 3) GENERATED ALWAYS AS (COALESCE(morning_litres, 0) + COALESCE(night_litres, 0)) STORED,
+    PRIMARY KEY (report_id, machine_id),
+    FOREIGN KEY (report_id, report_date) REFERENCES daily_reports(report_id, report_date),
+    CHECK (morning_litres IS NOT NULL OR night_litres IS NOT NULL)
+);
+
+ALTER TABLE diesel_issues ADD CONSTRAINT ck_diesel_issue_source
+    CHECK ((source = 'DPR' AND dpr_report_id IS NOT NULL) OR (source = 'MANUAL' AND dpr_report_id IS NULL));
+CREATE UNIQUE INDEX IF NOT EXISTS uq_diesel_issue_dpr_vehicle_shift
+    ON diesel_issues(dpr_report_id, machine_id, shift) WHERE dpr_report_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_vehicle_daily_diesel_date ON vehicle_daily_diesel(report_date);
+
+CREATE TABLE IF NOT EXISTS vendor_payments (
+    payment_id BIGSERIAL PRIMARY KEY,
+    contract_id BIGINT NOT NULL REFERENCES hire_contracts(contract_id),
+    billing_month DATE NOT NULL CHECK (EXTRACT(DAY FROM billing_month) = 1),
+    derived_working_days NUMERIC(10, 1) NOT NULL DEFAULT 0 CHECK (derived_working_days >= 0),
+    derived_hours NUMERIC(14, 3) NOT NULL DEFAULT 0 CHECK (derived_hours >= 0),
+    derived_km NUMERIC(14, 3) NOT NULL DEFAULT 0 CHECK (derived_km >= 0),
+    derived_daily_rent NUMERIC(14, 2) NOT NULL DEFAULT 0 CHECK (derived_daily_rent >= 0),
+    derived_amount NUMERIC(14, 2) NOT NULL DEFAULT 0 CHECK (derived_amount >= 0),
+    status VARCHAR(20) NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'CHECKED', 'APPROVED', 'PAID')),
+    checked_by BIGINT REFERENCES users(user_id),
+    approved_by BIGINT REFERENCES users(user_id),
+    paid_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (contract_id, billing_month)
+);
+
+CREATE TABLE IF NOT EXISTS corrections (
+    correction_id BIGSERIAL PRIMARY KEY,
+    table_name VARCHAR(100) NOT NULL,
+    record_id BIGINT NOT NULL,
+    reason TEXT NOT NULL,
+    old_values JSONB NOT NULL,
+    new_values JSONB NOT NULL,
+    requested_by BIGINT NOT NULL REFERENCES users(user_id),
+    approved_by BIGINT REFERENCES users(user_id),
+    status VARCHAR(20) NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+    audit_id BIGSERIAL PRIMARY KEY,
+    table_name VARCHAR(100) NOT NULL,
+    record_id BIGINT NOT NULL,
+    action VARCHAR(20) NOT NULL CHECK (action IN ('CREATE', 'UPDATE', 'CORRECTION')),
+    old_values JSONB,
+    new_values JSONB,
+    changed_by BIGINT NOT NULL REFERENCES users(user_id),
+    changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_locations_project ON locations(project_id);
+CREATE INDEX IF NOT EXISTS idx_daily_reports_date ON daily_reports(report_date);
+CREATE INDEX IF NOT EXISTS idx_machine_summaries_machine ON machine_daily_summaries(machine_id);
+CREATE INDEX IF NOT EXISTS idx_work_entries_company ON company_work_entries(company_id);
+CREATE INDEX IF NOT EXISTS idx_diesel_inventory_date ON diesel_inventory(transaction_date);
+CREATE INDEX IF NOT EXISTS idx_diesel_issues_machine_date ON diesel_issues(machine_id, issue_date);
+CREATE INDEX IF NOT EXISTS idx_vendor_payments_month ON vendor_payments(billing_month);
+CREATE INDEX IF NOT EXISTS idx_audit_log_record ON audit_log(table_name, record_id);
+
+CREATE OR REPLACE VIEW diesel_balance AS
+SELECT COALESCE((SELECT SUM(quantity_litres) FROM diesel_inventory), 0)
+       - COALESCE((SELECT SUM(quantity_litres) FROM diesel_issues), 0) AS current_stock_litres;
+
+CREATE TABLE diesel_daily_totals (
+    issue_date DATE PRIMARY KEY,
+    total_litres NUMERIC(18,3) NOT NULL DEFAULT 0 CHECK(total_litres >= 0)
+);
+
+CREATE FUNCTION update_diesel_daily_total() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP <> 'INSERT' THEN
+        UPDATE diesel_daily_totals SET total_litres = total_litres - OLD.quantity_litres WHERE issue_date = OLD.issue_date;
+    END IF;
+    IF TG_OP <> 'DELETE' THEN
+
+        INSERT INTO diesel_daily_totals(issue_date,total_litres) VALUES(NEW.issue_date,NEW.quantity_litres)
+        ON CONFLICT(issue_date) DO UPDATE SET total_litres = diesel_daily_totals.total_litres + EXCLUDED.total_litres;
+    END IF;
+    RETURN NULL;
+END $$;
+CREATE TRIGGER diesel_total_changed AFTER INSERT OR UPDATE OR DELETE ON diesel_issues
+FOR EACH ROW EXECUTE FUNCTION update_diesel_daily_total();
+CREATE INDEX idx_diesel_issues_date_shift ON diesel_issues(issue_date, shift);
+CREATE INDEX idx_machines_company ON machines(company_id);
+
+
+COMMIT;
+

@@ -1,0 +1,15 @@
+**/bin/
+**/obj/
+frontend/node_modules/
+frontend/dist/
+.env
+*.user
+*.suo
+*.log
+.local-backups/
+.test-runtime/
+.git-sha1-backup/
+*.tsbuildinfo
+frontend/vite.config.js
+frontend/vite.config.d.ts
+
