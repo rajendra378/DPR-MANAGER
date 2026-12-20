@@ -161,11 +161,15 @@ CREATE TABLE IF NOT EXISTS company_work_entries (
 CREATE TABLE work_entry_locations (
     work_location_id BIGSERIAL PRIMARY KEY,
     entry_id BIGINT NOT NULL REFERENCES company_work_entries(entry_id) ON DELETE CASCADE,
-    location_id BIGINT NOT NULL REFERENCES locations(location_id),
+    location_id BIGINT REFERENCES locations(location_id),
     end_location_id BIGINT REFERENCES locations(location_id),
+    location_text VARCHAR(200),
+    end_location_text VARCHAR(200),
     side VARCHAR(10) CHECK(side IN ('LHS','RHS','BOTH')),
     shift VARCHAR(10) CHECK(shift IN ('MORNING','NIGHT')),
-    CHECK(end_location_id IS NULL OR end_location_id <> location_id)
+    CHECK((location_id IS NOT NULL OR NULLIF(BTRIM(location_text), '') IS NOT NULL)),
+    CHECK(end_location_id IS NULL OR end_location_id <> location_id),
+    CHECK(end_location_text IS NULL OR NULLIF(BTRIM(end_location_text), '') IS NOT NULL)
 );
 CREATE INDEX idx_work_entry_locations_entry ON work_entry_locations(entry_id);
 INSERT INTO work_entry_locations(entry_id,location_id,end_location_id,side)

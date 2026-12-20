@@ -8,6 +8,7 @@ type Detail = { report: Report; projectName: string; preparedByName: string; upd
 const dateLabel = (date: string) => date.split('-').reverse().join('-');
 const shiftLabel = (shift: string | null) => shift === 'DAILY' ? 'Whole day' : shift === 'MORNING' ? 'Morning' : shift === 'NIGHT' ? 'Evening / Night' : 'Not specified';
 const name = (items: Lookup[], id: number | null | undefined) => id == null ? 'Not recorded' : items.find(i => i.id === id)?.name ?? `Record #${id}`;
+const locationName = (items: Lookup[], id: number | null | undefined, text: string | null | undefined) => text || name(items, id);
 const reading = (value: number | null) => value === null ? 'Not recorded' : litres(value);
 
 export function StoredDprs() {
@@ -74,7 +75,7 @@ function SavedReport({ id, onClose }: { id: number; onClose: () => void }) {
           const unit = machines.find(m => m.id === r.machineId)?.type === 'KM' ? 'km' : 'hrs';
           const total = r.startingReading === null || r.closingReading === null ? null : r.closingReading - r.startingReading;
           return <tr key={i}><td><strong>{name(machines, r.machineId)}</strong><p>{owner(r.machineId)?.name}</p></td><td>{shiftLabel(r.shift)}<p>{r.workStatus === 'BREAKDOWN' ? 'Breakdown (BD)' : r.workStatus === 'NO_WORK' ? 'No work' : 'Working'}</p></td>
-            <td>{r.locations.length ? <ul className="stored-details-list">{r.locations.map((l, j) => <li key={j}>{l.endLocationId ? `Between ${name(locations, l.locationId)} and ${name(locations, l.endLocationId)}` : `At ${name(locations, l.locationId)}`}<small className="block">Side: {l.side || 'Not specified'} · Shift: {shiftLabel(l.shift)}</small></li>)}</ul> : 'Not recorded'}</td>
+            <td>{r.locations.length ? <ul className="stored-details-list">{r.locations.map((l, j) => <li key={j}>{l.endLocationId || l.endLocationText ? `Between ${locationName(locations, l.locationId, l.locationText)} and ${locationName(locations, l.endLocationId, l.endLocationText)}` : `At ${locationName(locations, l.locationId, l.locationText)}`}<small className="block">Side: {l.side || 'Not specified'} · Shift: {shiftLabel(l.shift)}</small></li>)}</ul> : 'Not recorded'}</td>
             <td className="preserve-text">{r.workDescription || 'Not recorded'}</td><td className="numeric">{reading(r.startingReading)}</td><td className="numeric">{reading(r.closingReading)}</td><td className="numeric">{total === null ? 'Not recorded' : `${litres(total)} ${unit}`}</td>
             <td>Days: {r.workingDay ?? 'Not recorded'}<p>Trips: {r.totalTrips ?? 'Not recorded'}</p></td>
             <td className="numeric">Morning: {r.dieselMorningLitres === null ? 'Not recorded' : `${litres(r.dieselMorningLitres)} L`}<br />Evening: {r.dieselNightLitres === null ? 'Not recorded' : `${litres(r.dieselNightLitres)} L`}<br /><strong>Total: {r.dieselTotalLitres === null ? 'Not recorded' : `${litres(r.dieselTotalLitres)} L`}</strong></td>

@@ -17,6 +17,8 @@ export function Dpr({ m }: { m: Masters }) {
   const [diesel, setDiesel] = useState<DieselDay | null>(null), [dieselError, setDieselError] = useState('');
   const company = (id: number) => m.companies.find(c => c.id === m.machines.find(v => v.id === id)?.companyId);
   const locations = m.locations.filter(l => l.projectId === project);
+  const resolveLocationId = (value: string) => locations.find(l => l.name.trim().toLowerCase() === value.trim().toLowerCase())?.id ?? null;
+  const locationLabel = (location: { locationId: number | null; locationText: string | null }) => location.locationText || locations.find(l => l.id === location.locationId)?.name || 'Not recorded';
   useEffect(() => {
     const abort = new AbortController();
     setRows([]); setRemarks(''); setStatus('DRAFT'); setLoaded(false); setDirty(false); setError(''); setMessage(''); setBusy(false);
@@ -59,6 +61,7 @@ export function Dpr({ m }: { m: Masters }) {
         <label>Project<select required value={project || ''} disabled={busy} onChange={e => { if (canChange()) setProject(Number(e.target.value)); }}><Options items={m.projects} /></select></label>
         <label>Prepared by<select required value={recorder || ''} disabled={busy || status !== 'DRAFT'} onChange={e => { setRecorder(Number(e.target.value)); setDirty(true); }}><Options items={m.users} /></select></label></div>
       <p>Use Whole day for combined readings; use separate Morning/Night entries only when their readings are known. Blank days/trips mean not recorded.</p>
+      <p>Locations are dynamic: type the current chainage or place directly. Setup locations are only suggestions; they are not required.</p>
     </section>
     {error && <p className="notice error" role="alert">{error} {!loaded && <button type="button" onClick={() => setRetry(r => r + 1)}>Retry</button>}</p>}
     {message && <p className="notice" role="status">{message}</p>}{busy && <p role="status">Loading or saving DPR...</p>}
@@ -67,6 +70,7 @@ export function Dpr({ m }: { m: Masters }) {
     <fieldset disabled={busy || !loaded || status !== 'DRAFT'}>
       {['OWN', 'EXTERNAL'].map(type => <section className="panel" key={type}>
         <div className="section-heading"><h2>{type === 'OWN' ? 'Our own vehicles' : 'Other companies’ vehicles'}</h2><button type="button" onClick={() => add(type)} disabled={!m.machines.some(v => company(v.id)?.type === type)}>+ Add vehicle entry</button></div>
+        <datalist id={`dpr-locations-${project}`}>{locations.map(location => <option key={location.id} value={location.name} />)}</datalist>
         <div className="table-scroll"><table className="dpr-table"><thead><tr>{['Vehicle / Owner', 'Period / Status', 'Locations / Sections', 'Work description', 'S.R / C.R / Total', 'Days / Trips', 'Company allocations', 'Diesel (Morning / Evening / Total)', 'People / Remarks', ''].map((h, i) => <th key={i}>{h}</th>)}</tr></thead><tbody>
           {rows.map((r, i) => {
             if (company(r.machineId)?.type !== type) return null;
@@ -78,13 +82,13 @@ export function Dpr({ m }: { m: Masters }) {
               <td><label>Period<select aria-label={`Shift ${i + 1}`} value={r.shift} onChange={e => update(i, { shift: e.target.value })}><option value="DAILY">Whole day (combined)</option><Shifts /></select></label>
                 <label>Status<select aria-label={`Work status ${i + 1}`} value={r.workStatus} onChange={e => update(i, { workStatus: e.target.value })}><option value="WORKING">Working</option><option value="BREAKDOWN">Breakdown (BD)</option><option value="NO_WORK">No work</option></select></label><small>For BD/no work, leave readings blank or unchanged, days/trips blank or zero, and give a reason.</small></td>
               <td className="work-details">{r.locations.map((l, j) => <div className="entry-detail" key={j}>
-                <label>Location / From<select aria-label={`From location ${i + 1}.${j + 1}`} required value={l.locationId || ''} onChange={e => update(i, { locations: r.locations.map((x, n) => n === j ? { ...x, locationId: Number(e.target.value), endLocationId: x.endLocationId === Number(e.target.value) ? null : x.endLocationId } : x) })}><Options items={locations} /></select></label>
-                <label>To (optional)<select aria-label={`To location ${i + 1}.${j + 1}`} value={l.endLocationId || ''} onChange={e => update(i, { locations: r.locations.map((x, n) => n === j ? { ...x, endLocationId: numberOrNull(e.target.value) } : x) })}><Options items={locations.filter(x => x.id !== l.locationId)} blank="None - single point" /></select></label>
+                <label>Location / From<input aria-label={`From location ${i + 1}.${j + 1}`} list={`dpr-locations-${project}`} required value={l.locationText ?? locations.find(x => x.id === l.locationId)?.name ?? ''} onChange={e => { const text = e.target.value; const id = resolveLocationId(text); update(i, { locations: r.locations.map((x, n) => n === j ? { ...x, locationId: id, locationText: text, endLocationId: x.endLocationId === id ? null : x.endLocationId } : x) }); }} /></label>
+                <label>To (optional)<input aria-label={`To location ${i + 1}.${j + 1}`} list={`dpr-locations-${project}`} value={l.endLocationText ?? locations.find(x => x.id === l.endLocationId)?.name ?? ''} onChange={e => { const text = e.target.value; update(i, { locations: r.locations.map((x, n) => n === j ? { ...x, endLocationId: resolveLocationId(text), endLocationText: text || null } : x) }); }} /></label>
                 <label>Road side<select aria-label={`Side ${i + 1}.${j + 1}`} value={l.side || ''} onChange={e => update(i, { locations: r.locations.map((x, n) => n === j ? { ...x, side: e.target.value || null } : x) })}><option value="">Unspecified</option><option>LHS</option><option>RHS</option><option value="BOTH">Both</option></select></label>
                 <label>Location shift<select aria-label={`Location shift ${i + 1}.${j + 1}`} value={l.shift || ''} onChange={e => update(i, { locations: r.locations.map((x, n) => n === j ? { ...x, shift: e.target.value || null } : x) })}><option value="">Not specified</option><Shifts /></select></label>
-                <small>{l.endLocationId ? 'Between' : 'At'} {locations.find(x => x.id === l.locationId)?.name}{l.endLocationId ? ` and ${locations.find(x => x.id === l.endLocationId)?.name}` : ''} {l.side}</small>
+                <small>{l.endLocationText || l.endLocationId ? 'Between' : 'At'} {locationLabel(l)}{l.endLocationText || l.endLocationId ? ` and ${l.endLocationText || locations.find(x => x.id === l.endLocationId)?.name || 'Not recorded'}` : ''} {l.side}</small>
                 <button type="button" onClick={() => update(i, { locations: r.locations.filter((_, n) => n !== j) })}>Remove location</button>
-              </div>)}<button type="button" onClick={() => update(i, { locations: [...r.locations, { locationId: locations[0]?.id || 0, endLocationId: null, side: null, shift: null }] })}>+ Add location</button></td>
+              </div>)}<button type="button" onClick={() => update(i, { locations: [...r.locations, { locationId: null, endLocationId: null, locationText: '', endLocationText: null, side: null, shift: null }] })}>+ Add location</button></td>
               <td><textarea aria-label={`Work description ${i + 1}`} required={r.workStatus === 'WORKING'} maxLength={4000} value={r.workDescription || ''} onChange={e => update(i, { workDescription: e.target.value || null })} /></td>
               <td><label>Starting reading<input aria-label={`Starting reading ${i + 1}`} type="number" min="0" step="0.001" required={r.workStatus === 'WORKING'} value={r.startingReading ?? ''} onChange={e => update(i, { startingReading: numberOrNull(e.target.value) })} /></label>
                 <label>Closing reading<input aria-label={`Closing reading ${i + 1}`} type="number" min={r.startingReading ?? 0} step="0.001" required={r.workStatus === 'WORKING'} value={r.closingReading ?? ''} onChange={e => update(i, { closingReading: numberOrNull(e.target.value) })} /></label><strong>{total === null ? 'Not recorded' : `${litres(total)} ${unit}`}</strong></td>

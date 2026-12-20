@@ -74,6 +74,21 @@ Content-Type: application/json
 ### Read-back includes dieselMorningLitres, dieselNightLitres and server-computed dieselTotalLitres
 GET {{baseUrl}}/api/dpr?projectId=1&date=2026-12-20
 
+### Dynamic location section: no Setup location ID is required
+### Existing master IDs may still be sent when available; locationText is stored with the DPR entry.
+PUT {{baseUrl}}/api/dpr
+Content-Type: application/json
+
+{
+  "reportDate":"2026-12-24","projectId":1,"preparedBy":1,
+  "rows":[{
+    "machineId":1,"shift":"DAILY","workingDay":1,"totalTrips":1,"issue":false,
+    "workStatus":"WORKING","workDescription":"Dynamic chainage work",
+    "startingReading":300,"closingReading":304,
+    "locations":[{"locationText":"41+250","endLocationText":"41+900","side":"RHS"}]
+  }]
+}
+
 ### Reload saved DPR
 GET {{baseUrl}}/api/dpr?projectId=1&date=2026-12-20
 

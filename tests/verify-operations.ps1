@@ -242,6 +242,15 @@ try {
     $fuelRow.dieselMorningLitres=$null;$fuelRow.dieselNightLitres=$null
     Api 'dpr' 'PUT' $fuelReport | Out-Null
     Assert ((Api 'diesel?date=2026-12-23').totalLitres -eq 0 -and (Api "dpr?projectId=$($project.id)&date=2026-12-23").rows[0].dieselTotalLitres -eq $null) 'Clearing DPR fuel removes linked issues and stored per-vehicle fuel'
+    # Daily locations are dynamic: a new chainage can be typed without creating a Setup master first.
+    $dynamicRow=@{machineId=$vehicle.id;shift='DAILY';workingDay=1;totalTrips=1;issue=$false;companyId=$own.id;locationId=$null;endLocationId=$null;workDescription='Dynamic chainage work';startingReading=300;closingReading=304;workStatus='WORKING';locations=@(@{locationId=$null;endLocationId=$null;locationText='41+250';endLocationText='41+900';side='RHS';shift=$null});allocations=@()}
+    $dynamicReport=@{reportDate='2026-12-24';projectId=$project.id;preparedBy=$user.id;remarks='Dynamic location test';rows=@($dynamicRow)}
+    $dynamicSaved=Api 'dpr' 'PUT' $dynamicReport
+    $dynamicLoaded=Api "dpr?projectId=$($project.id)&date=2026-12-24"
+    Assert ($dynamicLoaded.rows[0].locations[0].locationId -eq $null -and $dynamicLoaded.rows[0].locations[0].locationText -eq '41+250' -and $dynamicLoaded.rows[0].locations[0].endLocationText -eq '41+900') 'DPR stores a new typed location section without a Setup master'
+    $dynamicRow.locations[0].locationText='';
+    Reject 'dpr' 'PUT' $dynamicReport 400 'Empty dynamic location rejected'
+    $dynamicRow.locations[0].locationText='41+250'
     $history=Api "dpr/records?date=2026-12-18&projectId=$($photoProject.id)"
     Assert ($history.totalCount -eq 1 -and $history.items[0].id -eq $photoSaved.id -and $history.items[0].vehicleCount -eq 6) 'Stored report browser retrieves screenshot-style DPR for its particular date'
     $historyDetail=Api "dpr/records/$($photoSaved.id)"
@@ -249,7 +258,7 @@ try {
     Assert ((Api "dpr/records?date=2026-12-18&projectId=$($project.id)").totalCount -eq 0) 'Stored report combines project and date filters'
     $firstPage=Api 'dpr/records?page=1&pageSize=1'
     $secondPage=Api 'dpr/records?page=2&pageSize=1'
-    Assert ($firstPage.totalCount -eq 3 -and $firstPage.items.Count -eq 1 -and $secondPage.items.Count -eq 1 -and $firstPage.items[0].reportDate -gt $secondPage.items[0].reportDate) 'Saved DPR pagination is newest-first without duplicates'
+    Assert ($firstPage.totalCount -eq 4 -and $firstPage.items.Count -eq 1 -and $secondPage.items.Count -eq 1 -and $firstPage.items[0].reportDate -gt $secondPage.items[0].reportDate) 'Saved DPR pagination is newest-first without duplicates'
     Sql $testDb "UPDATE machines SET active=false,company_id=$($external.id) WHERE machine_id=$($photoRows[0].machineId); UPDATE companies SET active=false WHERE company_id=$($own.id); UPDATE projects SET active=false WHERE project_id=$($photoProject.id); UPDATE users SET active=false WHERE user_id=$($user.id)" | Out-Null
     $inactiveDetail=Api "dpr/records/$($photoSaved.id)"
     Assert (($inactiveDetail.machines | Where-Object id -eq $photoRows[0].machineId).companyId -eq $own.id -and ($inactiveDetail.companies | Where-Object id -eq $own.id).name -eq 'Test Own') 'Stored DPR uses saved ownership and includes inactive master labels'

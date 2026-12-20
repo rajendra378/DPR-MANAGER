@@ -159,7 +159,10 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
                 s.issue_description issueDescription,s.other_remarks otherRemarks,s.engineer_id engineerId,s.supervisor_id supervisorId,
                 e.company_id companyId,e.location_id locationId,e.end_location_id endLocationId,e.work_description workDescription,e.starting_reading startingReading,e.closing_reading closingReading,e.work_status workStatus,
                 vd.morning_litres dieselMorningLitres,vd.night_litres dieselNightLitres,vd.total_litres dieselTotalLitres,
-                COALESCE((SELECT json_agg(json_build_object('locationId',wl.location_id,'endLocationId',wl.end_location_id,'side',wl.side,'shift',wl.shift) ORDER BY wl.work_location_id) FROM work_entry_locations wl WHERE wl.entry_id=e.entry_id),'[]'::json) locations,
+                COALESCE((SELECT json_agg(json_build_object('locationId',wl.location_id,'endLocationId',wl.end_location_id,
+                    'locationText',COALESCE(wl.location_text,(SELECT location_name FROM locations WHERE location_id=wl.location_id)),
+                    'endLocationText',COALESCE(wl.end_location_text,(SELECT location_name FROM locations WHERE location_id=wl.end_location_id)),
+                    'side',wl.side,'shift',wl.shift) ORDER BY wl.work_location_id) FROM work_entry_locations wl WHERE wl.entry_id=e.entry_id),'[]'::json) locations,
                 COALESCE((SELECT json_agg(json_build_object('companyId',a.company_id,'quantity',a.quantity,'trips',a.trips,'shift',a.shift,'remarks',a.remarks) ORDER BY a.allocation_id) FROM work_entry_allocations a WHERE a.entry_id=e.entry_id),'[]'::json) allocations
             FROM machine_daily_summaries d JOIN machine_shift_summaries s USING(daily_summary_id)
             JOIN company_work_entries e USING(summary_id)
@@ -209,7 +212,10 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
             {
                 Require(location.Side is null or "LHS" or "RHS" or "BOTH", "Road side must be LHS, RHS, Both, or unspecified.");
                 if(location.Shift is not null) { Shift(location.Shift); Require(row.Shift=="DAILY" || location.Shift==row.Shift,"Location shift must match the entry shift."); }
-                Require(location.EndLocationId!=location.LocationId,"Choose different location endpoints or leave the ending location blank.");
+                Require(location.LocationId is not null || !string.IsNullOrWhiteSpace(location.LocationText), "Enter a location or section starting point.");
+                Require(location.EndLocationId is null || location.EndLocationId != location.LocationId || !string.Equals(location.LocationText?.Trim(), location.EndLocationText?.Trim(), StringComparison.OrdinalIgnoreCase), "Choose different location endpoints or leave the ending location blank.");
+                Require(location.LocationText is null || location.LocationText.Trim().Length <= 200, "Location text must be at most 200 characters.");
+                Require(location.EndLocationText is null || location.EndLocationText.Trim().Length <= 200, "Ending location text must be at most 200 characters.");
             }
             foreach(var allocation in allocations)
             {
@@ -280,7 +286,8 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
                     var locations=WorkLocations(work);
                     foreach(var location in locations)
                     {
-                        Require(await Id(c,"SELECT count(*) FROM locations WHERE location_id=$1 AND project_id=$2",ct,location.LocationId,r.ProjectId)==1,"Location must belong to the report project.");
+                        if (location.LocationId is long locationId)
+                            Require(await Id(c,"SELECT count(*) FROM locations WHERE location_id=$1 AND project_id=$2",ct,locationId,r.ProjectId)==1,"Location must belong to the report project.");
                         if(location.EndLocationId is long endLocationId)
                             Require(await Id(c,"SELECT count(*) FROM locations WHERE location_id=$1 AND project_id=$2",ct,endLocationId,r.ProjectId)==1,"Ending location must belong to the report project.");
                     }
@@ -289,7 +296,7 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
                     var first=locations.FirstOrDefault();
                     var entry=await Id(c,"INSERT INTO company_work_entries(summary_id,company_id,location_id,work_description,starting_reading,closing_reading,end_location_id,work_status) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING entry_id",ct,summary,work.CompanyId,first?.LocationId,work.WorkDescription?.Trim(),work.StartingReading,work.ClosingReading,first?.EndLocationId,work.WorkStatus);
                     foreach(var location in locations)
-                        await Execute(c,"INSERT INTO work_entry_locations(entry_id,location_id,end_location_id,side,shift) VALUES($1,$2,$3,$4,$5)",ct,entry,location.LocationId,location.EndLocationId,location.Side,location.Shift);
+                        await Execute(c,"INSERT INTO work_entry_locations(entry_id,location_id,end_location_id,location_text,end_location_text,side,shift) VALUES($1,$2,$3,$4,$5,$6,$7)",ct,entry,location.LocationId,location.EndLocationId,location.LocationText?.Trim(),location.EndLocationText?.Trim(),location.Side,location.Shift);
                     foreach(var allocation in work.Allocations ?? Array.Empty<WorkAllocation>())
                     {
                         Require(await Id(c,"SELECT count(*) FROM companies WHERE company_id=$1 AND active",ct,allocation.CompanyId)==1,"Select an active allocation company.");

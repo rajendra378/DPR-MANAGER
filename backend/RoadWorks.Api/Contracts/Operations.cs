@@ -7,7 +7,7 @@ public sealed record Masters(IReadOnlyList<Lookup> Companies, IReadOnlyList<Look
 /// <summary>Creates a company, vehicle, project, or location.</summary>
 public sealed record MasterRequest(string Name, string? Type, long? CompanyId, long? ProjectId);
 /// <summary>A work point or section, optionally tagged with road side and shift; no duplicate meter readings.</summary>
-public sealed record WorkLocation(long LocationId, long? EndLocationId = null, string? Side = null, string? Shift = null);
+public sealed record WorkLocation(long? LocationId = null, long? EndLocationId = null, string? Side = null, string? Shift = null, string? LocationText = null, string? EndLocationText = null);
 /// <summary>Reported company hours/km and optional trips. Partial allocations are allowed; missing values are not inferred.</summary>
 public sealed record WorkAllocation(long CompanyId, decimal Quantity, int? Trips = null, string? Shift = null, string? Remarks = null);
 /// <summary>A vehicle shift and its work entry. LocationId alone means a single point; EndLocationId adds the other endpoint of a worked section. CompanyId is the company worked for, not the vehicle owner.</summary>
