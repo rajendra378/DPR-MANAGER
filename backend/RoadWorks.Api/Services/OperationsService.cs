@@ -10,10 +10,19 @@ public interface IOperationsService
     Task<Lookup> CreateMaster(string kind, MasterRequest request, CancellationToken ct);
     Task<IReadOnlyList<Lookup>> ActiveCompanies(CancellationToken ct);
     Task<IReadOnlyList<Lookup>> ActiveMachines(CancellationToken ct);
+    Task<IReadOnlyList<Lookup>> ActivePersons(CancellationToken ct);
+    Task<IReadOnlyList<Lookup>> ActiveProjects(CancellationToken ct);
+    Task<IReadOnlyList<Lookup>> ActiveLocations(CancellationToken ct);
     Task<Lookup?> UpdateCompany(long companyId, MasterRequest request, CancellationToken ct);
     Task<Lookup?> UpdateMachine(long machineId, MasterRequest request, CancellationToken ct);
+    Task<Lookup?> UpdatePerson(long personId, MasterRequest request, CancellationToken ct);
+    Task<Lookup?> UpdateProject(long projectId, MasterRequest request, CancellationToken ct);
+    Task<Lookup?> UpdateLocation(long locationId, MasterRequest request, CancellationToken ct);
     Task<bool> DeactivateCompany(long companyId, CancellationToken ct);
     Task<bool> DeactivateMachine(long machineId, CancellationToken ct);
+    Task<bool> DeactivatePerson(long personId, CancellationToken ct);
+    Task<bool> DeactivateProject(long projectId, CancellationToken ct);
+    Task<bool> DeactivateLocation(long locationId, CancellationToken ct);
     Task<DprResponse?> GetDpr(long projectId, DateOnly date, CancellationToken ct);
     Task<DprResponse> SaveDpr(SaveDprRequest request, CancellationToken ct);
     Task<DieselDayResponse> DieselDay(DateOnly date, CancellationToken ct);
@@ -166,6 +175,21 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
         await using var c=await source.OpenConnectionAsync(ct);
         return await Query<Lookup>(c,"SELECT m.machine_id id,m.machine_name_or_number name,m.measurement_type type,m.company_id companyId,m.start_date startDate FROM machines m JOIN companies c USING(company_id) WHERE m.active AND c.active ORDER BY m.machine_name_or_number",ct);
     }
+    public async Task<IReadOnlyList<Lookup>> ActivePersons(CancellationToken ct)
+    {
+        await using var c=await source.OpenConnectionAsync(ct);
+        return await Query<Lookup>(c,"SELECT person_id id,person_name name,role type FROM persons WHERE active ORDER BY person_name",ct);
+    }
+    public async Task<IReadOnlyList<Lookup>> ActiveProjects(CancellationToken ct)
+    {
+        await using var c=await source.OpenConnectionAsync(ct);
+        return await Query<Lookup>(c,"SELECT project_id id,project_name name,start_date startDate FROM projects WHERE active ORDER BY project_name",ct);
+    }
+    public async Task<IReadOnlyList<Lookup>> ActiveLocations(CancellationToken ct)
+    {
+        await using var c=await source.OpenConnectionAsync(ct);
+        return await Query<Lookup>(c,"SELECT l.location_id id,l.location_name name,l.project_id projectId FROM locations l JOIN projects p ON p.project_id=l.project_id WHERE l.active AND p.active ORDER BY l.location_name",ct);
+    }
 
     public async Task<Lookup?> UpdateCompany(long companyId, MasterRequest r, CancellationToken ct)
     {
@@ -210,6 +234,38 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
         if(changed==0){await tx.RollbackAsync(ct);return false;}
         await tx.CommitAsync(ct);return true;
     }
+
+    public async Task<Lookup?> UpdatePerson(long personId, MasterRequest r, CancellationToken ct)
+    {
+        Text(r.Name,"Staff name"); Require(r.Type is "ENGINEER" or "SUPERVISOR" or "OPERATOR" or "OTHER","Select a valid staff role.");
+        await using var c=await source.OpenConnectionAsync(ct); await using var tx=await c.BeginTransactionAsync(ct);
+        var changed=await Id(c,"UPDATE persons SET person_name=$2,role=$3 WHERE person_id=$1 RETURNING person_id",ct,personId,r.Name.Trim(),r.Type);
+        if(changed==0){await tx.RollbackAsync(ct);return null;} await tx.CommitAsync(ct); return new(changed,r.Name.Trim(),r.Type);
+    }
+    public async Task<Lookup?> UpdateProject(long projectId, MasterRequest r, CancellationToken ct)
+    {
+        Text(r.Name,"Project name"); await using var c=await source.OpenConnectionAsync(ct); await using var tx=await c.BeginTransactionAsync(ct);
+        var changed=await Id(c,"UPDATE projects SET project_name=$2,start_date=COALESCE($3,start_date) WHERE project_id=$1 RETURNING project_id",ct,projectId,r.Name.Trim(),r.StartDate);
+        if(changed==0){await tx.RollbackAsync(ct);return null;} await tx.CommitAsync(ct); return new(changed,r.Name.Trim(),null,null,changed,r.StartDate);
+    }
+    public async Task<Lookup?> UpdateLocation(long locationId, MasterRequest r, CancellationToken ct)
+    {
+        Text(r.Name,"Location name"); await using var c=await source.OpenConnectionAsync(ct);
+        Require(await Id(c,"SELECT count(*) FROM projects WHERE project_id=$1 AND active",ct,r.ProjectId)==1,"Select an active project.");
+        await using var tx=await c.BeginTransactionAsync(ct);
+        var changed=await Id(c,"UPDATE locations SET location_name=$2,chainage_or_reference=$2,project_id=$3 WHERE location_id=$1 RETURNING location_id",ct,locationId,r.Name.Trim(),r.ProjectId);
+        if(changed==0){await tx.RollbackAsync(ct);return null;} await tx.CommitAsync(ct); return new(changed,r.Name.Trim(),null,null,r.ProjectId);
+    }
+    private async Task<bool> DeactivateMaster(string table,string key,long id,CancellationToken ct)
+    {
+        Require(table is "persons" or "projects" or "locations","Invalid master table.");
+        await using var c=await source.OpenConnectionAsync(ct); await using var tx=await c.BeginTransactionAsync(ct);
+        var changed=await Id(c,$"UPDATE {table} SET active=false WHERE {key}=$1 AND active RETURNING {key}",ct,id);
+        if(changed==0){await tx.RollbackAsync(ct);return false;} await tx.CommitAsync(ct);return true;
+    }
+    public Task<bool> DeactivatePerson(long id,CancellationToken ct)=>DeactivateMaster("persons","person_id",id,ct);
+    public Task<bool> DeactivateProject(long id,CancellationToken ct)=>DeactivateMaster("projects","project_id",id,ct);
+    public Task<bool> DeactivateLocation(long id,CancellationToken ct)=>DeactivateMaster("locations","location_id",id,ct);
 
     private async Task<bool> ActiveCompanyExists(long? companyId, CancellationToken ct)
     {

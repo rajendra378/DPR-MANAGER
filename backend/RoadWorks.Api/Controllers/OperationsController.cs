@@ -27,6 +27,12 @@ public sealed class OperationsController(IOperationsService service) : Controlle
     [EndpointSummary("Load currently active registered vehicles")]
     public async Task<ActionResult<IReadOnlyList<Lookup>>> Machines(CancellationToken ct)
         => Ok(await service.ActiveMachines(ct));
+    [HttpGet("masters/persons")]
+    public async Task<ActionResult<IReadOnlyList<Lookup>>> Persons(CancellationToken ct)=>Ok(await service.ActivePersons(ct));
+    [HttpGet("masters/projects")]
+    public async Task<ActionResult<IReadOnlyList<Lookup>>> Projects(CancellationToken ct)=>Ok(await service.ActiveProjects(ct));
+    [HttpGet("masters/locations")]
+    public async Task<ActionResult<IReadOnlyList<Lookup>>> Locations(CancellationToken ct)=>Ok(await service.ActiveLocations(ct));
     [HttpPut("masters/companies/{id:long}")]
     [EndpointSummary("Edit a registered company name or ownership")]
     public async Task<ActionResult<Lookup>> UpdateCompany(long id, MasterRequest request, CancellationToken ct)
@@ -41,6 +47,12 @@ public sealed class OperationsController(IOperationsService service) : Controlle
         var result=await service.UpdateMachine(id,request,ct);
         return result is null ? NotFound() : Ok(result);
     }
+    [HttpPut("masters/persons/{id:long}")]
+    public async Task<ActionResult<Lookup>> UpdatePerson(long id,MasterRequest request,CancellationToken ct){var result=await service.UpdatePerson(id,request,ct);return result is null?NotFound():Ok(result);}
+    [HttpPut("masters/projects/{id:long}")]
+    public async Task<ActionResult<Lookup>> UpdateProject(long id,MasterRequest request,CancellationToken ct){var result=await service.UpdateProject(id,request,ct);return result is null?NotFound():Ok(result);}
+    [HttpPut("masters/locations/{id:long}")]
+    public async Task<ActionResult<Lookup>> UpdateLocation(long id,MasterRequest request,CancellationToken ct){var result=await service.UpdateLocation(id,request,ct);return result is null?NotFound():Ok(result);}
     [HttpDelete("masters/companies/{id:long}")]
     [EndpointSummary("Deactivate a registered company while preserving historical records")]
     public async Task<ActionResult> DeleteCompany(long id, CancellationToken ct)
@@ -49,6 +61,12 @@ public sealed class OperationsController(IOperationsService service) : Controlle
     [EndpointSummary("Deactivate a registered vehicle while preserving historical records")]
     public async Task<ActionResult> DeleteMachine(long id, CancellationToken ct)
         => await service.DeactivateMachine(id,ct) ? NoContent() : NotFound();
+    [HttpDelete("masters/persons/{id:long}")]
+    public async Task<ActionResult> DeletePerson(long id,CancellationToken ct)=>await service.DeactivatePerson(id,ct)?NoContent():NotFound();
+    [HttpDelete("masters/projects/{id:long}")]
+    public async Task<ActionResult> DeleteProject(long id,CancellationToken ct)=>await service.DeactivateProject(id,ct)?NoContent():NotFound();
+    [HttpDelete("masters/locations/{id:long}")]
+    public async Task<ActionResult> DeleteLocation(long id,CancellationToken ct)=>await service.DeactivateLocation(id,ct)?NoContent():NotFound();
     [HttpGet("dpr")]
     [EndpointSummary("Load a project's daily DPR")]
     public async Task<ActionResult<DprResponse>> GetDpr(long projectId, DateOnly date, CancellationToken ct)

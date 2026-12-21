@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS locations (
     location_name VARCHAR(200) NOT NULL,
     chainage_or_reference VARCHAR(200),
     side VARCHAR(20),
+    active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
