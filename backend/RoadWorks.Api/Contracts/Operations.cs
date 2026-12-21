@@ -26,7 +26,7 @@ public sealed record DieselResponse(long Id, DateOnly IssueDate, long MachineId,
 /// <summary>Persisted daily total with shift breakdown and all vehicle issues.</summary>
 public sealed record DieselDayResponse(DateOnly IssueDate, decimal TotalLitres, decimal MorningLitres, decimal NightLitres, decimal UnknownLitres, IReadOnlyList<DieselResponse> Issues, decimal OpeningStockLitres, decimal AvailableStockLitres);
 /// <summary>A daily diesel aggregate inside a selected date range.</summary>
-public sealed record DieselRangeDay(DateOnly IssueDate, decimal MorningLitres, decimal NightLitres, decimal UnknownLitres, decimal UsedDieselLitres);
+public sealed record DieselRangeDay(DateOnly IssueDate, decimal OpeningStockLitres, decimal MorningLitres, decimal NightLitres, decimal UnknownLitres, decimal UsedDieselLitres, decimal AvailableStockLitres);
 /// <summary>Diesel inventory and issue totals for one day or an inclusive date range.</summary>
 public sealed record DieselRangeResponse(DateOnly FromDate, DateOnly ToDate, decimal OpeningStockLitres, decimal MorningLitres, decimal NightLitres, decimal UnknownLitres, decimal UsedDieselLitres, decimal AvailableStockLitres, IReadOnlyList<DieselRangeDay> Days);
 /// <summary>An inventory delivery.</summary>

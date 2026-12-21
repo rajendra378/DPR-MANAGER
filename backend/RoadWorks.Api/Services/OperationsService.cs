@@ -470,15 +470,19 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
         await using var c = await source.OpenConnectionAsync(ct);
         await using var tx = await c.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         var days = await Query<DieselRangeDay>(c, """
-            SELECT d.issue_date issueDate,
+            SELECT dates.issue_date::date issueDate,
+                COALESCE((SELECT SUM(quantity_litres) FROM diesel_inventory WHERE transaction_date <= dates.issue_date),0)
+                    - COALESCE((SELECT SUM(quantity_litres) FROM diesel_issues WHERE issue_date < dates.issue_date),0) openingStockLitres,
                 COALESCE(SUM(d.quantity_litres) FILTER (WHERE d.shift='MORNING'),0) morningLitres,
                 COALESCE(SUM(d.quantity_litres) FILTER (WHERE d.shift='NIGHT'),0) nightLitres,
                 COALESCE(SUM(d.quantity_litres) FILTER (WHERE d.shift IS NULL),0) unknownLitres,
-                COALESCE(SUM(d.quantity_litres),0) usedDieselLitres
-            FROM diesel_issues d
-            WHERE d.issue_date BETWEEN $1 AND $2
-            GROUP BY d.issue_date
-            ORDER BY d.issue_date
+                COALESCE(SUM(d.quantity_litres),0) usedDieselLitres,
+                COALESCE((SELECT SUM(quantity_litres) FROM diesel_inventory WHERE transaction_date <= dates.issue_date),0)
+                    - COALESCE((SELECT SUM(quantity_litres) FROM diesel_issues WHERE issue_date <= dates.issue_date),0) availableStockLitres
+            FROM generate_series($1::date,$2::date,interval '1 day') dates(issue_date)
+            LEFT JOIN diesel_issues d ON d.issue_date=dates.issue_date
+            GROUP BY dates.issue_date
+            ORDER BY dates.issue_date
             """, ct, fromDate, toDate);
         await using var openingCommand = Command(c, "SELECT COALESCE((SELECT SUM(quantity_litres) FROM diesel_inventory WHERE transaction_date <= $1),0) - COALESCE((SELECT SUM(quantity_litres) FROM diesel_issues WHERE issue_date < $1),0)", fromDate);
         var opening = Convert.ToDecimal(await openingCommand.ExecuteScalarAsync(ct));
