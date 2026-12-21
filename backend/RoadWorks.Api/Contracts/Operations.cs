@@ -1,11 +1,11 @@
 namespace RoadWorks.Api.Contracts;
 
 /// <summary>A selectable master record.</summary>
-public sealed record Lookup(long Id, string Name, string? Type = null, long? CompanyId = null, long? ProjectId = null);
+public sealed record Lookup(long Id, string Name, string? Type = null, long? CompanyId = null, long? ProjectId = null, DateOnly? StartDate = null);
 /// <summary>Master records required for daily entry.</summary>
 public sealed record Masters(IReadOnlyList<Lookup> Companies, IReadOnlyList<Lookup> Machines, IReadOnlyList<Lookup> Projects, IReadOnlyList<Lookup> Locations, IReadOnlyList<Lookup> Users, IReadOnlyList<Lookup> Persons, IReadOnlyList<Lookup> Vendors);
 /// <summary>Creates a company, vehicle, project, or location.</summary>
-public sealed record MasterRequest(string Name, string? Type, long? CompanyId, long? ProjectId);
+public sealed record MasterRequest(string Name, string? Type, long? CompanyId, long? ProjectId, DateOnly? StartDate = null);
 /// <summary>A work point or section, optionally tagged with road side and shift; no duplicate meter readings.</summary>
 public sealed record WorkLocation(long? LocationId = null, long? EndLocationId = null, string? Side = null, string? Shift = null, string? LocationText = null, string? EndLocationText = null);
 /// <summary>Reported company hours/km and optional trips. Partial allocations are allowed; missing values are not inferred.</summary>

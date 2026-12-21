@@ -102,9 +102,9 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
     {
         await using var c = await source.OpenConnectionAsync(ct);
         return new(
-            await Query<Lookup>(c, "SELECT company_id id, company_name name, company_type type FROM companies WHERE active ORDER BY company_name", ct),
-            await Query<Lookup>(c, "SELECT m.machine_id id, m.machine_name_or_number name, m.measurement_type type, m.company_id companyId FROM machines m JOIN companies c USING(company_id) WHERE m.active AND c.active ORDER BY m.machine_name_or_number", ct),
-            await Query<Lookup>(c, "SELECT project_id id, project_name name FROM projects WHERE active ORDER BY project_name", ct),
+            await Query<Lookup>(c, "SELECT company_id id, company_name name, company_type type, start_date startDate FROM companies WHERE active ORDER BY company_name", ct),
+            await Query<Lookup>(c, "SELECT m.machine_id id, m.machine_name_or_number name, m.measurement_type type, m.company_id companyId, m.start_date startDate FROM machines m JOIN companies c USING(company_id) WHERE m.active AND c.active ORDER BY m.machine_name_or_number", ct),
+            await Query<Lookup>(c, "SELECT project_id id, project_name name, start_date startDate FROM projects WHERE active ORDER BY project_name", ct),
             await Query<Lookup>(c, "SELECT location_id id, location_name name, project_id projectId FROM locations ORDER BY location_name", ct),
             await Query<Lookup>(c, "SELECT user_id id, username name FROM users WHERE active ORDER BY username", ct),
             await Query<Lookup>(c, "SELECT person_id id, person_name name, role type FROM persons WHERE active ORDER BY person_name", ct),
@@ -120,15 +120,15 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
         {
             case "companies":
                 Require(r.Type is "OWN" or "EXTERNAL" or "VENDOR", "Company ownership must be Own, Other company, or Vendor.");
-                id = await Id(c, "INSERT INTO companies(company_name,company_type) VALUES($1,$2) RETURNING company_id", ct, r.Name.Trim(), r.Type);
+                id = await Id(c, "INSERT INTO companies(company_name,company_type,start_date) VALUES($1,$2,$3) RETURNING company_id", ct, r.Name.Trim(), r.Type, r.StartDate);
                 break;
             case "machines":
                 Require(r.Type is "HOURS" or "KM", "Measurement must be HOURS or KM.");
                 Require(await Id(c, "SELECT count(*) FROM companies WHERE company_id=$1 AND active", ct, r.CompanyId) == 1, "Select an active owning company.");
-                id = await Id(c, "INSERT INTO machines(machine_name_or_number,measurement_type,company_id) VALUES($1,$2,$3) RETURNING machine_id", ct, r.Name.Trim(), r.Type, r.CompanyId);
+                id = await Id(c, "INSERT INTO machines(machine_name_or_number,measurement_type,company_id,start_date) VALUES($1,$2,$3,$4) RETURNING machine_id", ct, r.Name.Trim(), r.Type, r.CompanyId, r.StartDate);
                 break;
             case "projects":
-                id = await Id(c, "INSERT INTO projects(project_name) VALUES($1) RETURNING project_id", ct, r.Name.Trim());
+                id = await Id(c, "INSERT INTO projects(project_name,start_date) VALUES($1,$2) RETURNING project_id", ct, r.Name.Trim(), r.StartDate);
                 break;
             case "locations":
                 Require(!r.Name.Contains('+') || System.Text.RegularExpressions.Regex.IsMatch(r.Name.Trim(), @"\A[0-9]+\+[0-9]{3}\z"), "Use chainage such as 39+700, or a named location such as 36 BA.");
@@ -155,7 +155,7 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
     public async Task<IReadOnlyList<Lookup>> ActiveCompanies(CancellationToken ct)
     {
         await using var c=await source.OpenConnectionAsync(ct);
-        return await Query<Lookup>(c,"SELECT company_id id,company_name name,company_type type FROM companies WHERE active ORDER BY company_name",ct);
+        return await Query<Lookup>(c,"SELECT company_id id,company_name name,company_type type,start_date startDate FROM companies WHERE active ORDER BY company_name",ct);
     }
 
     public async Task<Lookup?> UpdateCompany(long companyId, MasterRequest r, CancellationToken ct)
@@ -164,10 +164,10 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
         Require(r.Type is "OWN" or "EXTERNAL" or "VENDOR", "Company ownership must be Own, Other company, or Vendor.");
         await using var c = await source.OpenConnectionAsync(ct);
         await using var tx = await c.BeginTransactionAsync(ct);
-        var changed = await Id(c,"UPDATE companies SET company_name=$2,company_type=$3 WHERE company_id=$1 RETURNING company_id",ct,companyId,r.Name.Trim(),r.Type);
+        var changed = await Id(c,"UPDATE companies SET company_name=$2,company_type=$3,start_date=COALESCE($4,start_date) WHERE company_id=$1 RETURNING company_id",ct,companyId,r.Name.Trim(),r.Type,r.StartDate);
         if (changed == 0) { await tx.RollbackAsync(ct); return null; }
         await tx.CommitAsync(ct);
-        return new(changed,r.Name.Trim(),r.Type);
+        return new(changed,r.Name.Trim(),r.Type,null,null,r.StartDate);
     }
 
     public async Task<bool> DeactivateCompany(long companyId, CancellationToken ct)

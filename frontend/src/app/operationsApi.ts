@@ -1,4 +1,4 @@
-export type Lookup = { id: number; name: string; type?: string; companyId?: number; projectId?: number };
+export type Lookup = { id: number; name: string; type?: string; companyId?: number; projectId?: number; startDate?: string };
 export type Masters = { companies: Lookup[]; machines: Lookup[]; projects: Lookup[]; locations: Lookup[]; users: Lookup[]; persons: Lookup[]; vendors: Lookup[] };
 export type WorkLocation = { locationId: number | null; endLocationId: number | null; side: string | null; shift: string | null; locationText: string | null; endLocationText: string | null };
 export type WorkAllocation = { companyId: number; quantity: number; trips: number | null; shift: string | null; remarks: string | null };

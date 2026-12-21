@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS companies (
     company_id BIGSERIAL PRIMARY KEY,
     company_name VARCHAR(200) NOT NULL,
     company_type VARCHAR(20) NOT NULL CHECK (company_type IN ('OWN', 'EXTERNAL', 'VENDOR')),
+    start_date DATE,
     contact_details TEXT,
     active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -51,6 +52,7 @@ CREATE TABLE IF NOT EXISTS machines (
     machine_name_or_number VARCHAR(200) NOT NULL,
     machine_type VARCHAR(100),
     measurement_type VARCHAR(10) NOT NULL CHECK (measurement_type IN ('HOURS', 'KM')),
+    start_date DATE,
     vendor_id BIGINT REFERENCES vendors(vendor_id),
     active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
