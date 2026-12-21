@@ -93,7 +93,7 @@ function Setup({ m, refresh }: { m: Masters; refresh: () => Promise<void> }) {
   async function deleteCompany(companyRecord: Lookup) {
     if (!window.confirm(`Deactivate ${companyRecord.name}? Historical records will be preserved.`)) return;
     setDeleteCompanyId(companyRecord.id); setError('');
-    try { await api(`masters/companies/${companyRecord.id}`, 'DELETE'); if (editCompanyId === companyRecord.id) setEditCompanyId(null); await refresh(); if (companiesLoaded) await loadRegisteredCompanies(); }
+    try { await api(`masters/companies/${companyRecord.id}`, 'DELETE'); setRegisteredCompanies(previous => previous.filter(company => company.id !== companyRecord.id)); if (editCompanyId === companyRecord.id) setEditCompanyId(null); await refresh(); if (companiesLoaded) await loadRegisteredCompanies(); }
     catch (e) { setError((e as Error).message); } finally { setDeleteCompanyId(null); }
   }
   async function saveVehicleEdit() {
