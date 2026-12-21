@@ -29,8 +29,10 @@ export function App() {
       {error && <div role="alert" className="notice error">{error} <button onClick={() => void refresh()}>Retry connection</button></div>}
       {loading ? <p role="status">Loading companies and vehicles…</p> : !error && <>
         {!masters.users.length && page !== 'Stored DPRs' && <div className="notice">Add a recorder in Setup before saving operational records.</div>}
-        {page === 'Daily DPR' && <Dpr m={masters} onMastersChanged={refresh} />}{page === 'Diesel' && <Diesel m={masters} />}{page === 'Setup' && <Setup m={masters} refresh={refresh} />}
-        {page === 'Stored DPRs' && <StoredDprs />}
+        <div className={`page-view ${page === 'Daily DPR' ? 'active' : ''}`} aria-hidden={page !== 'Daily DPR'}><Dpr m={masters} onMastersChanged={refresh} /></div>
+        <div className={`page-view ${page === 'Diesel' ? 'active' : ''}`} aria-hidden={page !== 'Diesel'}><Diesel m={masters} /></div>
+        <div className={`page-view ${page === 'Setup' ? 'active' : ''}`} aria-hidden={page !== 'Setup'}><Setup m={masters} refresh={refresh} /></div>
+        <div className={`page-view ${page === 'Stored DPRs' ? 'active' : ''}`} aria-hidden={page !== 'Stored DPRs'}><StoredDprs /></div>
       </>}
     </main></div>;
 }

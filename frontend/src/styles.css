@@ -17,6 +17,7 @@ button { cursor: pointer; border: 1px solid #bdcedb; border-radius: 8px; padding
 button:disabled { opacity: .5; cursor: not-allowed; }
 button.primary { background: #176b74; color: white; border-color: #176b74; }
 .main-content { min-width: 0; }
+.page-view { display: none; }.page-view.active { display: block; }
 .panel { background: white; border: 1px solid #e5edf4; border-radius: 14px; padding: 22px; margin-bottom: 22px; }
 .panel h2 { font-size: 20px; }.panel p { color: #617c90; line-height: 1.5; }
 .section-heading { display: flex; justify-content: space-between; align-items: center; gap: 18px; margin-bottom: 16px; flex-wrap: wrap; }
