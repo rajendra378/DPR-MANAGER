@@ -294,10 +294,24 @@ try {
     Assert ($history.totalCount -eq 1 -and $history.items[0].id -eq $photoSaved.id -and $history.items[0].vehicleCount -eq 6) 'Stored report browser retrieves screenshot-style DPR for its particular date'
     $historyDetail=Api "dpr/records/$($photoSaved.id)"
     Assert ($historyDetail.report.rows[0].locations.Count -eq 3 -and $historyDetail.report.rows[1].allocations.Count -eq 2 -and $historyDetail.locations.Count -gt 4) 'Read-only details preserve nested locations and company allocations'
+    $vehicleHistory=Api "dpr/vehicle-history?machineId=$($photoRows[0].machineId)&fromDate=2026-12-18&toDate=2026-12-18"
+    Assert ($vehicleHistory.items.Count -eq 1 -and $vehicleHistory.items[0].row.machineId -eq $photoRows[0].machineId -and $vehicleHistory.items[0].row.shift -eq 'DAILY') 'Vehicle DPR history returns saved entries without a shift filter'
+    $vehicleHistoryShift=Api "dpr/vehicle-history?machineId=$($hired.id)&fromDate=$date&toDate=$date&shift=NIGHT"
+    Assert ($vehicleHistoryShift.items.Count -eq 1 -and $vehicleHistoryShift.items[0].row.shift -eq 'NIGHT') 'Vehicle DPR history accepts a shift filter'
     Assert ((Api "dpr/records?date=2026-12-18&projectId=$($project.id)").totalCount -eq 0) 'Stored report combines project and date filters'
     $firstPage=Api 'dpr/records?page=1&pageSize=1'
     $secondPage=Api 'dpr/records?page=2&pageSize=1'
     Assert ($firstPage.totalCount -eq 3 -and $firstPage.items.Count -eq 1 -and $secondPage.items.Count -eq 1 -and $firstPage.items[0].reportDate -gt $secondPage.items[0].reportDate) 'Saved DPR pagination is newest-first without duplicates'
+    $vehicleHistoryRows=@(
+        @{machineId=$vehicle.id;shift='MORNING';workingDay=0.5;totalTrips=1;issue=$false;companyId=$own.id;locationId=$location.id;workDescription='Morning vehicle history';startingReading=400;closingReading=405;workStatus='WORKING'},
+        @{machineId=$vehicle.id;shift='NIGHT';workingDay=0.5;totalTrips=1;issue=$false;companyId=$own.id;locationId=$location.id;workDescription='Night vehicle history';startingReading=405;closingReading=410;workStatus='WORKING'}
+    )
+    $vehicleHistoryReport=@{reportDate='2026-12-26';projectId=$project.id;preparedBy=$user.id;remarks='Vehicle history range test';rows=$vehicleHistoryRows}
+    Api 'dpr' 'PUT' $vehicleHistoryReport | Out-Null
+    $vehicleBothShifts=Api "dpr/vehicle-history?machineId=$($vehicle.id)&fromDate=2026-12-26&toDate=2026-12-26"
+    $vehicleMorningOnly=Api "dpr/vehicle-history?machineId=$($vehicle.id)&fromDate=2026-12-26&toDate=2026-12-26&shift=MORNING"
+    Assert ($vehicleBothShifts.items.Count -eq 2 -and ($vehicleBothShifts.items | ForEach-Object reportDate | Select-Object -Unique).Count -eq 1) 'Vehicle DPR history shows both shifts on the same date when no shift is selected'
+    Assert ($vehicleMorningOnly.items.Count -eq 1 -and $vehicleMorningOnly.items[0].row.shift -eq 'MORNING') 'Vehicle DPR history filters to the selected shift'
     Sql $testDb "UPDATE machines SET active=false,company_id=$($external.id) WHERE machine_id=$($photoRows[0].machineId); UPDATE companies SET active=false WHERE company_id=$($own.id); UPDATE projects SET active=false WHERE project_id=$($photoProject.id); UPDATE users SET active=false WHERE user_id=$($user.id)" | Out-Null
     $inactiveDetail=Api "dpr/records/$($photoSaved.id)"
     Assert (($inactiveDetail.machines | Where-Object id -eq $photoRows[0].machineId).companyId -eq $own.id -and ($inactiveDetail.companies | Where-Object id -eq $own.id).name -eq 'Test Own') 'Stored DPR uses saved ownership and includes inactive master labels'

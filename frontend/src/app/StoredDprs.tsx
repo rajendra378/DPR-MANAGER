@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, litres } from './operationsApi';
-import type { Lookup, Report, DieselDay } from './operationsApi';
+import { api, litres, today } from './operationsApi';
+import type { Lookup, Report, DieselDay, VehicleDprHistory } from './operationsApi';
 
 type Summary = { id: number; reportDate: string; projectId: number; projectName: string; preparedByName: string; status: string; vehicleCount: number; updatedAt: string };
 type ReportPage = { items: Summary[]; totalCount: number; page: number; pageSize: number; projects: Lookup[] };
@@ -11,7 +11,7 @@ const name = (items: Lookup[], id: number | null | undefined) => id == null ? 'N
 const locationName = (items: Lookup[], id: number | null | undefined, text: string | null | undefined) => text || name(items, id);
 const reading = (value: number | null) => value === null ? 'Not recorded' : litres(value);
 
-export function StoredDprs({ onEditReport }: { onEditReport?: (projectId: number, date: string) => void }) {
+export function StoredDprs({ onEditReport, machines }: { onEditReport?: (projectId: number, date: string) => void; machines: Lookup[] }) {
   const [date, setDate] = useState(''), [project, setProject] = useState(''), [page, setPage] = useState(1);
   const [projects, setProjects] = useState<Lookup[]>([]), [result, setResult] = useState<ReportPage | null>(null);
   const [loading, setLoading] = useState(true), [error, setError] = useState(''), [refresh, setRefresh] = useState(0);
@@ -47,7 +47,51 @@ export function StoredDprs({ onEditReport }: { onEditReport?: (projectId: number
       </>}
     </section>
     {selected !== null && <SavedReport key={`${selected}:${refresh}`} id={selected} onClose={() => setSelected(null)} onEditReport={onEditReport} />}
+    <VehicleDprHistoryPanel machines={machines} />
   </>;
+}
+
+function VehicleDprHistoryPanel({ machines }: { machines: Lookup[] }) {
+  const [machineId, setMachineId] = useState(machines[0]?.id || 0);
+  const [fromDate, setFromDate] = useState(today), [toDate, setToDate] = useState(today), [shift, setShift] = useState('');
+  const [history, setHistory] = useState<VehicleDprHistory | null>(null), [expanded, setExpanded] = useState(true);
+  const [loading, setLoading] = useState(false), [error, setError] = useState('');
+  useEffect(() => { if (!machines.some(machine => machine.id === machineId)) setMachineId(machines[0]?.id || 0); }, [machines, machineId]);
+  async function load() {
+    if (!machineId) { setError('Register a vehicle before searching its DPR history.'); return; }
+    setLoading(true); setError('');
+    try {
+      const query = new URLSearchParams({ machineId: String(machineId), fromDate, toDate });
+      if (shift) query.set('shift', shift);
+      setHistory(await api<VehicleDprHistory>(`dpr/vehicle-history?${query}`)); setExpanded(true);
+    } catch (e) { setError((e as Error).message); setHistory(null); } finally { setLoading(false); }
+  }
+  const clearHistory = () => setHistory(null);
+  return <section className="panel vehicle-dpr-history"><div className="section-heading"><div><h2>Vehicle DPR details</h2><p>Choose a vehicle, date range and optional shift to review its saved DPR entries. This view is read-only.</p></div></div>
+    <div className="form-grid"><label>Vehicle<select required value={machineId || ''} onChange={e => { setMachineId(Number(e.target.value)); clearHistory(); }}><option value="">Select vehicle</option>{machines.map(machine => <option key={machine.id} value={machine.id}>{machine.name}</option>)}</select></label>
+      <label>From date<input type="date" required value={fromDate} onChange={e => { setFromDate(e.target.value); clearHistory(); }} /></label>
+      <label>To date<input type="date" required value={toDate} onChange={e => { setToDate(e.target.value); clearHistory(); }} /></label>
+      <label>Shift (optional)<select value={shift} onChange={e => { setShift(e.target.value); clearHistory(); }}><option value="">Both shifts</option><option value="MORNING">Morning</option><option value="NIGHT">Evening / Night</option></select></label>
+      <div className="filter-action"><button type="button" className="primary" disabled={loading || !machineId} onClick={() => void load()}>{loading ? 'Loading...' : 'Get vehicle DPR'}</button></div></div>
+    {error && <p role="alert" className="notice error">{error}</p>}
+    <div className="registered-companies-actions"><button type="button" className="registered-companies-button" disabled={!history} onClick={() => setExpanded(value => !value)}>Vehicle DPR details</button>{history && <button type="button" onClick={() => setExpanded(value => !value)}>{expanded ? 'Collapse' : 'Expand'}</button>}</div>
+    {history && expanded ? history.items.length ? <VehicleDprHistoryTable history={history} /> : <p className="empty">No DPR entries found for this vehicle and date range.</p> : !history ? <p className="empty">Select the filters and click Get vehicle DPR to load saved entries.</p> : null}
+  </section>;
+}
+
+function VehicleDprHistoryTable({ history }: { history: VehicleDprHistory }) {
+  return <div className="table-scroll"><table className="saved-work-table"><caption className="sr-only">Vehicle DPR history</caption><thead><tr><th>Date</th><th>Vehicle / Owner</th><th>Status</th><th>Period</th><th>Locations / Sections</th><th>Work description</th><th>S.R / C.R / Total</th><th>Days / Trips</th><th>Company allocations</th><th>Diesel (L) / Total</th><th>People</th><th>Remarks</th></tr></thead><tbody>{history.items.map((item, index) => {
+    const row = item.row;
+    const unit = history.measurementType === 'KM' ? 'km' : 'hrs';
+    const total = row.startingReading === null || row.closingReading === null ? null : row.closingReading - row.startingReading;
+    const locations = row.locations || [];
+    const allocations = row.allocations || [];
+    return <tr key={`${item.reportDate}-${row.shift}-${index}`}><td>{dateLabel(item.reportDate)}</td><td><strong>{history.machineName}</strong><p>{history.companyName}</p></td><td>{row.workStatus === 'BREAKDOWN' ? 'Breakdown (BD)' : row.workStatus === 'NO_WORK' ? 'No work' : 'Working'}</td><td>{shiftLabel(row.shift)}</td>
+      <td>{locations.length ? <ul className="stored-details-list">{locations.map((location, locationIndex) => <li key={locationIndex}>{location.endLocationId || location.endLocationText ? `Between ${locationName(history.locations, location.locationId, location.locationText)} and ${locationName(history.locations, location.endLocationId, location.endLocationText)}` : `At ${locationName(history.locations, location.locationId, location.locationText)}`}<small className="block">Side: {location.side || 'Not specified'} · Shift: {shiftLabel(location.shift)}</small></li>)}</ul> : 'Not recorded'}</td>
+      <td className="preserve-text">{row.workDescription || 'Not recorded'}</td><td className="numeric">{reading(row.startingReading)}<br />{reading(row.closingReading)}<br /><strong>{total === null ? 'Not recorded' : `${litres(total)} ${unit}`}</strong></td><td>Days: {row.workingDay ?? 'Not recorded'}<p>Trips: {row.totalTrips ?? 'Not recorded'}</p></td>
+      <td>{allocations.length ? <ul className="stored-details-list">{allocations.map((allocation, allocationIndex) => <li key={allocationIndex}><strong>{name(history.companies, allocation.companyId)}</strong>: {litres(allocation.quantity)} {unit}{allocation.trips === null ? '' : ` · ${allocation.trips} trips`}{allocation.remarks && <p className="preserve-text">{allocation.remarks}</p>}</li>)}</ul> : 'No allocations recorded'}</td>
+      <td className="numeric">Morning: {row.dieselMorningLitres === null ? 'Not recorded' : `${litres(row.dieselMorningLitres)} L`}<br />Evening: {row.dieselNightLitres === null ? 'Not recorded' : `${litres(row.dieselNightLitres)} L`}<br /><strong>Total: {row.dieselTotalLitres === null ? 'Not recorded' : `${litres(row.dieselTotalLitres)} L`}</strong></td><td>{name(history.persons, row.personId ?? row.engineerId ?? row.supervisorId)}</td><td className="preserve-text">{row.otherRemarks || 'No remarks'}</td></tr>;
+  })}</tbody></table></div>;
 }
 
 function SavedReport({ id, onClose, onEditReport }: { id: number; onClose: () => void; onEditReport?: (projectId: number, date: string) => void }) {

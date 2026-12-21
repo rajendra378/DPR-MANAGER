@@ -56,10 +56,13 @@ Open the **Records** tab. It reads saved DPR records from PostgreSQL, not unsave
 3. Click **View DPR** to open a read-only report with own/external vehicles, locations and road sides, readings and totals, working days/trips, company allocations, people, issues, and remarks.
 4. Review the separate diesel section for that date. Vehicle fuel is labelled as all-project usage for the selected vehicles; it is not claimed to be exclusive to the report project.
 5. Use **Refresh saved records** after saving elsewhere. **Show all dates and projects** clears the filters; Previous/Next navigates the list.
+6. Use **Vehicle DPR details** below the report list to choose a vehicle, inclusive date range and optional Morning/Evening-Night shift. Leaving shift as **Both shifts** shows every saved period for that vehicle; this view is read-only.
 
 Empty results are shown explicitly. Older records remain visible even if their project, vehicle, company or recorder is inactive. This view does not approve or modify records; use Daily DPR to edit drafts. No database migration is needed for this tab.
 
 API: `GET /api/dpr/records?date=YYYY-MM-DD&projectId=1&page=1&pageSize=25` (all filters optional) and `GET /api/dpr/records/{id}`.
+
+Vehicle history API: `GET /api/dpr/vehicle-history?machineId=1&fromDate=YYYY-MM-DD&toDate=YYYY-MM-DD&shift=MORNING` (`shift` is optional; omit it for both shifts).
 
 - **Setup:** register companies (Own/External), vehicles and owners, projects, locations, and recorders. Engineers/supervisors are optional. Recorders have login disabled; authentication remains unfinished.
 - **Daily DPR:** own/external tables have the same fields. Choose **Whole day** for combined readings, or Morning/Night when separate readings are known. Never mix whole-day and shift entries for a vehicle/date. Only drafts can be edited.

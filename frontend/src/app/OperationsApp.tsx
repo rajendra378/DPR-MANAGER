@@ -33,7 +33,7 @@ export function App() {
         <div className={`page-view ${page === 'Daily DPR' ? 'active' : ''}`} aria-hidden={page !== 'Daily DPR'}><Dpr m={masters} onMastersChanged={refresh} target={dprTarget} /></div>
         <div className={`page-view ${page === 'Diesel tab' ? 'active' : ''}`} aria-hidden={page !== 'Diesel tab'}><Diesel m={masters} /></div>
         <div className={`page-view ${page === 'Setup' ? 'active' : ''}`} aria-hidden={page !== 'Setup'}><Setup m={masters} refresh={refresh} /></div>
-        <div className={`page-view ${page === 'Records' ? 'active' : ''}`} aria-hidden={page !== 'Records'}><StoredDprs onEditReport={(projectId, date) => { setDprTarget({ projectId, date }); setPage('Daily DPR'); }} /></div>
+        <div className={`page-view ${page === 'Records' ? 'active' : ''}`} aria-hidden={page !== 'Records'}><StoredDprs machines={masters.machines} onEditReport={(projectId, date) => { setDprTarget({ projectId, date }); setPage('Daily DPR'); }} /></div>
       </>}
     </main></div>;
 }

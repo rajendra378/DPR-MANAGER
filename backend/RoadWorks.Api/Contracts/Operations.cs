@@ -45,3 +45,7 @@ public sealed record StoredDprSummary(long Id, DateOnly ReportDate, long Project
 public sealed record StoredDprPage(IReadOnlyList<StoredDprSummary> Items, long TotalCount, int Page, int PageSize, IReadOnlyList<Lookup> Projects);
 /// <summary>A report read back from the database, with labels including inactive master records and saved ownership.</summary>
 public sealed record StoredDprDetail(DprResponse Report, string ProjectName, string PreparedByName, DateTimeOffset UpdatedAt, IReadOnlyList<Lookup> Machines, IReadOnlyList<Lookup> Companies, IReadOnlyList<Lookup> Locations, IReadOnlyList<Lookup> Persons);
+/// <summary>One read-only DPR work entry for a selected vehicle and date range.</summary>
+public sealed record VehicleDprHistoryItem(DateOnly ReportDate, string ProjectName, DprRow Row);
+/// <summary>Read-only DPR history for one vehicle across an inclusive date range and optional shift.</summary>
+public sealed record VehicleDprHistoryResponse(long MachineId, string MachineName, string MeasurementType, string CompanyName, DateOnly FromDate, DateOnly ToDate, string? Shift, IReadOnlyList<Lookup> Companies, IReadOnlyList<Lookup> Locations, IReadOnlyList<Lookup> Persons, IReadOnlyList<VehicleDprHistoryItem> Items);

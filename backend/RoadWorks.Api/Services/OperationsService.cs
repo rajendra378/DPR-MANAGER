@@ -33,6 +33,7 @@ public interface IOperationsService
     Task<long> Restock(RestockRequest request, CancellationToken ct);
     Task<StoredDprPage> StoredDprs(DateOnly? date, long? projectId, int page, int pageSize, CancellationToken ct);
     Task<StoredDprDetail?> StoredDpr(long id, CancellationToken ct);
+    Task<VehicleDprHistoryResponse?> VehicleDprHistory(long machineId, DateOnly fromDate, DateOnly toDate, string? shift, CancellationToken ct);
     Task<bool> DeleteDpr(long id, CancellationToken ct);
     Task<DprImageResponse> AddDprImage(long reportId, string fileName, string contentType, byte[] data, CancellationToken ct);
     Task<(byte[] Data, string ContentType, string FileName)?> GetDprImage(long imageId, CancellationToken ct);
@@ -41,6 +42,7 @@ public interface IOperationsService
 public sealed class OperationsService(NpgsqlDataSource source) : IOperationsService
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private sealed record VehicleDprHeader(long Id, DateOnly ReportDate, long ProjectId, string ProjectName);
     public async Task<StoredDprPage> StoredDprs(DateOnly? date, long? projectId, int page, int pageSize, CancellationToken ct)
     {
         Require(page >= 1 && page <= 1000000 && pageSize >= 1 && pageSize <= 100,"Page must be positive and page size between 1 and 100.");
@@ -75,6 +77,41 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
         var persons=await Query<Lookup>(c,"SELECT person_id id,person_name name,role type FROM persons WHERE person_id=ANY($1)",ct,personIds);
         await tx.CommitAsync(ct);
         return new(report,h.ProjectName,h.PreparedByName,h.UpdatedAt,machines,companies,locations,persons);
+    }
+
+    public async Task<VehicleDprHistoryResponse?> VehicleDprHistory(long machineId, DateOnly fromDate, DateOnly toDate, string? shift, CancellationToken ct)
+    {
+        Require(machineId > 0, "Select a vehicle.");
+        Require(fromDate != default && toDate != default, "Select both vehicle history dates.");
+        Require(toDate >= fromDate, "To date cannot be before From date.");
+        Require(toDate.DayNumber - fromDate.DayNumber <= 366, "Vehicle history range cannot exceed 367 days.");
+        shift = string.IsNullOrWhiteSpace(shift) ? null : shift.ToUpperInvariant();
+        Require(shift is null or "MORNING" or "NIGHT" or "DAILY", "Select Morning, Evening/Night or Whole day shift.");
+        await using var c = await source.OpenConnectionAsync(ct);
+        var machines = await Query<Lookup>(c, "SELECT m.machine_id id,m.machine_name_or_number name,m.measurement_type type,m.company_id companyId FROM machines m JOIN companies c USING(company_id) WHERE m.machine_id=$1", ct, machineId);
+        if (machines.Count == 0) return null;
+        var owners = await Query<Lookup>(c, "SELECT company_id id,company_name name FROM companies WHERE company_id=$1", ct, machines[0].CompanyId);
+        var headers = await Query<VehicleDprHeader>(c, """
+            SELECT DISTINCT r.report_id id,r.report_date reportDate,r.project_id projectId,p.project_name projectName
+            FROM daily_reports r JOIN projects p USING(project_id)
+            JOIN machine_daily_summaries d USING(report_id)
+            WHERE d.machine_id=$1 AND r.report_date BETWEEN $2 AND $3
+            ORDER BY r.report_date,r.report_id
+            """, ct, machineId, fromDate, toDate);
+        var items = new List<VehicleDprHistoryItem>();
+        foreach (var header in headers)
+        {
+            var report = await ReadDpr(c, header.ProjectId, header.ReportDate, ct);
+            if (report is null) continue;
+            items.AddRange(report.Rows.Where(row => row.MachineId == machineId && (shift is null || row.Shift == shift)).Select(row => new VehicleDprHistoryItem(header.ReportDate, header.ProjectName, row)));
+        }
+        var companyIds = items.SelectMany(item => (item.Row.Allocations ?? []).Select(allocation => (long?)allocation.CompanyId).Append(item.Row.CompanyId)).Where(id => id.HasValue).Select(id => id!.Value).Distinct().ToArray();
+        var locationIds = items.SelectMany(item => item.Row.Locations ?? []).SelectMany(location => new long?[] { location.LocationId, location.EndLocationId }).Where(id => id.HasValue).Select(id => id!.Value).Distinct().ToArray();
+        var personIds = items.Select(item => item.Row.PersonId ?? item.Row.EngineerId ?? item.Row.SupervisorId).Where(id => id.HasValue).Select(id => id!.Value).Distinct().ToArray();
+        var companies = await Query<Lookup>(c, "SELECT company_id id,company_name name,company_type type FROM companies WHERE company_id=ANY($1)", ct, companyIds);
+        var locations = await Query<Lookup>(c, "SELECT location_id id,location_name name,project_id projectId FROM locations WHERE location_id=ANY($1)", ct, locationIds);
+        var persons = await Query<Lookup>(c, "SELECT person_id id,person_name name,role type FROM persons WHERE person_id=ANY($1)", ct, personIds);
+        return new(machineId, machines[0].Name, machines[0].Type!, owners[0].Name, fromDate, toDate, shift, companies, locations, persons, items);
     }
 
     public async Task<bool> DeleteDpr(long id, CancellationToken ct)

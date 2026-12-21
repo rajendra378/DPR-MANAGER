@@ -86,6 +86,13 @@ public sealed class OperationsController(IOperationsService service) : Controlle
         var result=await service.StoredDpr(id,ct);
         return result is null ? NotFound() : Ok(result);
     }
+    [HttpGet("dpr/vehicle-history")]
+    [EndpointSummary("Read a vehicle's saved DPR work entries for an inclusive date range and optional shift")]
+    public async Task<ActionResult<VehicleDprHistoryResponse>> VehicleDprHistory(long machineId, DateOnly fromDate, DateOnly toDate, string? shift, CancellationToken ct)
+    {
+        var result=await service.VehicleDprHistory(machineId,fromDate,toDate,shift,ct);
+        return result is null ? NotFound() : Ok(result);
+    }
     [HttpDelete("dpr/records/{id:long}")]
     [EndpointSummary("Delete a draft DPR while protecting submitted and approved reports")]
     public async Task<ActionResult> DeleteStoredDpr(long id,CancellationToken ct)
