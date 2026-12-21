@@ -76,6 +76,8 @@ try {
     Assert ($masters.machines.Count -eq 2 -and $masters.users.Count -eq 1 -and ($masters.vendors | Where-Object id -eq $vendor.id).name -eq 'Test Vendor' -and ($masters.companies | Where-Object id -eq $vendorCompany.id).type -eq 'VENDOR') 'Master setup persists own/external/vendor companies, recorder and vendor'
     $editedVendor=Api "masters/companies/$($vendorCompany.id)" 'PUT' @{name='Edited Vendor Company';type='VENDOR'}
     Assert ($editedVendor.name -eq 'Edited Vendor Company' -and $editedVendor.type -eq 'VENDOR') 'Registered company can be edited through the API'
+    $deletedVendor=Invoke-WebRequest "http://localhost:5081/api/masters/companies/$($vendorCompany.id)" -Method Delete -UseBasicParsing
+    Assert ($deletedVendor.StatusCode -eq 204 -and ((Api 'masters').companies | Where-Object id -eq $vendorCompany.id).Count -eq 0) 'Registered company can be safely deactivated'
     Reject 'masters/machines' 'POST' @{name='Bad';type='HOURS';companyId=999999} 400 'Invalid vehicle company rejected'
     Reject 'masters/recorders' 'POST' @{name='Test Recorder'} 409 'Duplicate recorder rejected'
     $date='2026-12-20'

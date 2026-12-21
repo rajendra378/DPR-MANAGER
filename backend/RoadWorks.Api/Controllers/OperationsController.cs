@@ -26,6 +26,10 @@ public sealed class OperationsController(IOperationsService service) : Controlle
         var result=await service.UpdateCompany(id,request,ct);
         return result is null ? NotFound() : Ok(result);
     }
+    [HttpDelete("masters/companies/{id:long}")]
+    [EndpointSummary("Deactivate a registered company while preserving historical records")]
+    public async Task<ActionResult> DeleteCompany(long id, CancellationToken ct)
+        => await service.DeactivateCompany(id,ct) ? NoContent() : NotFound();
     [HttpGet("dpr")]
     [EndpointSummary("Load a project's daily DPR")]
     public async Task<ActionResult<DprResponse>> GetDpr(long projectId, DateOnly date, CancellationToken ct)

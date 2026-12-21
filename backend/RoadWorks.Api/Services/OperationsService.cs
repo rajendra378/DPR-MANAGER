@@ -9,6 +9,7 @@ public interface IOperationsService
     Task<Masters> Masters(CancellationToken ct);
     Task<Lookup> CreateMaster(string kind, MasterRequest request, CancellationToken ct);
     Task<Lookup?> UpdateCompany(long companyId, MasterRequest request, CancellationToken ct);
+    Task<bool> DeactivateCompany(long companyId, CancellationToken ct);
     Task<DprResponse?> GetDpr(long projectId, DateOnly date, CancellationToken ct);
     Task<DprResponse> SaveDpr(SaveDprRequest request, CancellationToken ct);
     Task<DieselDayResponse> DieselDay(DateOnly date, CancellationToken ct);
@@ -160,6 +161,16 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
         if (changed == 0) { await tx.RollbackAsync(ct); return null; }
         await tx.CommitAsync(ct);
         return new(changed,r.Name.Trim(),r.Type);
+    }
+
+    public async Task<bool> DeactivateCompany(long companyId, CancellationToken ct)
+    {
+        await using var c = await source.OpenConnectionAsync(ct);
+        await using var tx = await c.BeginTransactionAsync(ct);
+        var changed = await Id(c,"UPDATE companies SET active=false WHERE company_id=$1 AND active RETURNING company_id",ct,companyId);
+        if (changed == 0) { await tx.RollbackAsync(ct); return false; }
+        await tx.CommitAsync(ct);
+        return true;
     }
 
     public async Task<DprResponse?> GetDpr(long projectId, DateOnly date, CancellationToken ct)
