@@ -3,7 +3,7 @@ namespace RoadWorks.Api.Contracts;
 /// <summary>A selectable master record.</summary>
 public sealed record Lookup(long Id, string Name, string? Type = null, long? CompanyId = null, long? ProjectId = null);
 /// <summary>Master records required for daily entry.</summary>
-public sealed record Masters(IReadOnlyList<Lookup> Companies, IReadOnlyList<Lookup> Machines, IReadOnlyList<Lookup> Projects, IReadOnlyList<Lookup> Locations, IReadOnlyList<Lookup> Users, IReadOnlyList<Lookup> Persons);
+public sealed record Masters(IReadOnlyList<Lookup> Companies, IReadOnlyList<Lookup> Machines, IReadOnlyList<Lookup> Projects, IReadOnlyList<Lookup> Locations, IReadOnlyList<Lookup> Users, IReadOnlyList<Lookup> Persons, IReadOnlyList<Lookup> Vendors);
 /// <summary>Creates a company, vehicle, project, or location.</summary>
 public sealed record MasterRequest(string Name, string? Type, long? CompanyId, long? ProjectId);
 /// <summary>A work point or section, optionally tagged with road side and shift; no duplicate meter readings.</summary>

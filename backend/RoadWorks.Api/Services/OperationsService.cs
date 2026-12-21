@@ -104,7 +104,8 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
             await Query<Lookup>(c, "SELECT project_id id, project_name name FROM projects WHERE active ORDER BY project_name", ct),
             await Query<Lookup>(c, "SELECT location_id id, location_name name, project_id projectId FROM locations ORDER BY location_name", ct),
             await Query<Lookup>(c, "SELECT user_id id, username name FROM users WHERE active ORDER BY username", ct),
-            await Query<Lookup>(c, "SELECT person_id id, person_name name, role type FROM persons WHERE active ORDER BY person_name", ct));
+            await Query<Lookup>(c, "SELECT person_id id, person_name name, role type FROM persons WHERE active ORDER BY person_name", ct),
+            await Query<Lookup>(c, "SELECT vendor_id id, vendor_name name FROM vendors WHERE active ORDER BY vendor_name", ct));
     }
 
     public async Task<Lookup> CreateMaster(string kind, MasterRequest r, CancellationToken ct)
@@ -139,6 +140,9 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
             case "persons":
                 Require(r.Type is "ENGINEER" or "SUPERVISOR" or "OPERATOR" or "OTHER", "Select a valid staff role.");
                 id = await Id(c, "INSERT INTO persons(person_name,role) VALUES($1,$2) RETURNING person_id", ct, r.Name.Trim(), r.Type);
+                break;
+            case "vendors":
+                id = await Id(c, "INSERT INTO vendors(vendor_name) VALUES($1) RETURNING vendor_id", ct, r.Name.Trim());
                 break;
             default: throw new ArgumentException("Unknown master record type.");
         }

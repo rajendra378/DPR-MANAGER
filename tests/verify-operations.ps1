@@ -70,8 +70,9 @@ try {
     Assert ($namedLocation.name -eq '36 BA') 'Named work locations are supported'
     $user=Api 'masters/recorders' 'POST' @{name='Test Recorder'}
     $staff=Api 'masters/persons' 'POST' @{name='General Staff';type='OTHER'}
+    $vendor=Api 'masters/vendors' 'POST' @{name='Test Vendor'}
     $masters=Api 'masters'
-    Assert ($masters.machines.Count -eq 2 -and $masters.users.Count -eq 1) 'Master setup persists own and external vehicles and recorder'
+    Assert ($masters.machines.Count -eq 2 -and $masters.users.Count -eq 1 -and ($masters.vendors | Where-Object id -eq $vendor.id).name -eq 'Test Vendor') 'Master setup persists own and external vehicles, recorder and vendor'
     Reject 'masters/machines' 'POST' @{name='Bad';type='HOURS';companyId=999999} 400 'Invalid vehicle company rejected'
     Reject 'masters/recorders' 'POST' @{name='Test Recorder'} 409 'Duplicate recorder rejected'
     $date='2026-12-20'

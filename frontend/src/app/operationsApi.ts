@@ -1,5 +1,5 @@
 export type Lookup = { id: number; name: string; type?: string; companyId?: number; projectId?: number };
-export type Masters = { companies: Lookup[]; machines: Lookup[]; projects: Lookup[]; locations: Lookup[]; users: Lookup[]; persons: Lookup[] };
+export type Masters = { companies: Lookup[]; machines: Lookup[]; projects: Lookup[]; locations: Lookup[]; users: Lookup[]; persons: Lookup[]; vendors: Lookup[] };
 export type WorkLocation = { locationId: number | null; endLocationId: number | null; side: string | null; shift: string | null; locationText: string | null; endLocationText: string | null };
 export type WorkAllocation = { companyId: number; quantity: number; trips: number | null; shift: string | null; remarks: string | null };
 export type Row = { machineId: number; shift: string; workingDay: number | null; totalTrips: number | null; issue: boolean; issueDescription: string | null; otherRemarks: string | null; engineerId: number | null; supervisorId: number | null; personId: number | null; companyId: number | null; locationId: number | null; endLocationId: number | null; workDescription: string | null; startingReading: number | null; closingReading: number | null; workStatus: string; locations: WorkLocation[]; allocations: WorkAllocation[]; dieselMorningLitres: number | null; dieselNightLitres: number | null; dieselTotalLitres: number | null };
