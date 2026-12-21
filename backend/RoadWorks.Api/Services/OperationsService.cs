@@ -9,8 +9,11 @@ public interface IOperationsService
     Task<Masters> Masters(CancellationToken ct);
     Task<Lookup> CreateMaster(string kind, MasterRequest request, CancellationToken ct);
     Task<IReadOnlyList<Lookup>> ActiveCompanies(CancellationToken ct);
+    Task<IReadOnlyList<Lookup>> ActiveMachines(CancellationToken ct);
     Task<Lookup?> UpdateCompany(long companyId, MasterRequest request, CancellationToken ct);
+    Task<Lookup?> UpdateMachine(long machineId, MasterRequest request, CancellationToken ct);
     Task<bool> DeactivateCompany(long companyId, CancellationToken ct);
+    Task<bool> DeactivateMachine(long machineId, CancellationToken ct);
     Task<DprResponse?> GetDpr(long projectId, DateOnly date, CancellationToken ct);
     Task<DprResponse> SaveDpr(SaveDprRequest request, CancellationToken ct);
     Task<DieselDayResponse> DieselDay(DateOnly date, CancellationToken ct);
@@ -158,6 +161,12 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
         return await Query<Lookup>(c,"SELECT company_id id,company_name name,company_type type,start_date startDate FROM companies WHERE active ORDER BY company_name",ct);
     }
 
+    public async Task<IReadOnlyList<Lookup>> ActiveMachines(CancellationToken ct)
+    {
+        await using var c=await source.OpenConnectionAsync(ct);
+        return await Query<Lookup>(c,"SELECT m.machine_id id,m.machine_name_or_number name,m.measurement_type type,m.company_id companyId,m.start_date startDate FROM machines m JOIN companies c USING(company_id) WHERE m.active AND c.active ORDER BY m.machine_name_or_number",ct);
+    }
+
     public async Task<Lookup?> UpdateCompany(long companyId, MasterRequest r, CancellationToken ct)
     {
         Text(r.Name, "Company name");
@@ -178,6 +187,34 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
         if (changed == 0) { await tx.RollbackAsync(ct); return false; }
         await tx.CommitAsync(ct);
         return true;
+    }
+
+    public async Task<Lookup?> UpdateMachine(long machineId, MasterRequest r, CancellationToken ct)
+    {
+        Text(r.Name, "Vehicle name");
+        Require(r.Type is "HOURS" or "KM", "Measurement must be Hours or Kilometres.");
+        Require(await ActiveCompanyExists(r.CompanyId, ct), "Select an active owning company.");
+        await using var c=await source.OpenConnectionAsync(ct);
+        await using var tx=await c.BeginTransactionAsync(ct);
+        var changed=await Id(c,"UPDATE machines SET machine_name_or_number=$2,measurement_type=$3,company_id=$4,start_date=COALESCE($5,start_date) WHERE machine_id=$1 RETURNING machine_id",ct,machineId,r.Name.Trim(),r.Type,r.CompanyId,r.StartDate);
+        if(changed==0){await tx.RollbackAsync(ct);return null;}
+        await tx.CommitAsync(ct);
+        return new(changed,r.Name.Trim(),r.Type,r.CompanyId,null,r.StartDate);
+    }
+
+    public async Task<bool> DeactivateMachine(long machineId, CancellationToken ct)
+    {
+        await using var c=await source.OpenConnectionAsync(ct);
+        await using var tx=await c.BeginTransactionAsync(ct);
+        var changed=await Id(c,"UPDATE machines SET active=false WHERE machine_id=$1 AND active RETURNING machine_id",ct,machineId);
+        if(changed==0){await tx.RollbackAsync(ct);return false;}
+        await tx.CommitAsync(ct);return true;
+    }
+
+    private async Task<bool> ActiveCompanyExists(long? companyId, CancellationToken ct)
+    {
+        await using var c=await source.OpenConnectionAsync(ct);
+        return await Id(c,"SELECT count(*) FROM companies WHERE company_id=$1 AND active",ct,companyId)==1;
     }
 
     public async Task<DprResponse?> GetDpr(long projectId, DateOnly date, CancellationToken ct)

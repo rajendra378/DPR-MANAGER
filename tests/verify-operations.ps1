@@ -76,6 +76,13 @@ try {
     Assert ($masters.machines.Count -eq 2 -and $masters.users.Count -eq 1 -and ($masters.vendors | Where-Object id -eq $vendor.id).name -eq 'Test Vendor' -and ($masters.companies | Where-Object id -eq $vendorCompany.id).type -eq 'VENDOR') 'Master setup persists own/external/vendor companies, recorder and vendor'
     $registeredCompanies=Api 'masters/companies'
     Assert (($registeredCompanies | Where-Object id -eq $own.id).name -eq 'Test Own') 'Registered company button endpoint returns active companies'
+    $registeredMachines=Api 'masters/machines'
+    Assert (($registeredMachines | Where-Object id -eq $vehicle.id).name -eq 'OWN-01') 'Registered vehicle button endpoint returns active vehicles'
+    $tempVehicle=Api 'masters/machines' 'POST' @{name='TEMP-DELETE';type='HOURS';companyId=$own.id;startDate='2026-01-01'}
+    $editedVehicle=Api "masters/machines/$($tempVehicle.id)" 'PUT' @{name='TEMP-EDITED';type='KM';companyId=$own.id;startDate='2026-02-01'}
+    Assert ($editedVehicle.name -eq 'TEMP-EDITED' -and $editedVehicle.type -eq 'KM') 'Registered vehicle can be edited through the API'
+    $deletedVehicle=Invoke-WebRequest "http://localhost:5081/api/masters/machines/$($tempVehicle.id)" -Method Delete -UseBasicParsing
+    Assert ($deletedVehicle.StatusCode -eq 204 -and ((Api 'masters/machines') | Where-Object id -eq $tempVehicle.id).Count -eq 0) 'Registered vehicle can be safely deactivated'
     $editedVendor=Api "masters/companies/$($vendorCompany.id)" 'PUT' @{name='Edited Vendor Company';type='VENDOR'}
     Assert ($editedVendor.name -eq 'Edited Vendor Company' -and $editedVendor.type -eq 'VENDOR') 'Registered company can be edited through the API'
     $deletedVendor=Invoke-WebRequest "http://localhost:5081/api/masters/companies/$($vendorCompany.id)" -Method Delete -UseBasicParsing

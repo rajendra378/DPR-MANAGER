@@ -23,6 +23,10 @@ public sealed class OperationsController(IOperationsService service) : Controlle
     [EndpointSummary("Load currently active registered companies")]
     public async Task<ActionResult<IReadOnlyList<Lookup>>> Companies(CancellationToken ct)
         => Ok(await service.ActiveCompanies(ct));
+    [HttpGet("masters/machines")]
+    [EndpointSummary("Load currently active registered vehicles")]
+    public async Task<ActionResult<IReadOnlyList<Lookup>>> Machines(CancellationToken ct)
+        => Ok(await service.ActiveMachines(ct));
     [HttpPut("masters/companies/{id:long}")]
     [EndpointSummary("Edit a registered company name or ownership")]
     public async Task<ActionResult<Lookup>> UpdateCompany(long id, MasterRequest request, CancellationToken ct)
@@ -30,10 +34,21 @@ public sealed class OperationsController(IOperationsService service) : Controlle
         var result=await service.UpdateCompany(id,request,ct);
         return result is null ? NotFound() : Ok(result);
     }
+    [HttpPut("masters/machines/{id:long}")]
+    [EndpointSummary("Edit a registered vehicle name, owner, measurement or starting date")]
+    public async Task<ActionResult<Lookup>> UpdateMachine(long id, MasterRequest request, CancellationToken ct)
+    {
+        var result=await service.UpdateMachine(id,request,ct);
+        return result is null ? NotFound() : Ok(result);
+    }
     [HttpDelete("masters/companies/{id:long}")]
     [EndpointSummary("Deactivate a registered company while preserving historical records")]
     public async Task<ActionResult> DeleteCompany(long id, CancellationToken ct)
         => await service.DeactivateCompany(id,ct) ? NoContent() : NotFound();
+    [HttpDelete("masters/machines/{id:long}")]
+    [EndpointSummary("Deactivate a registered vehicle while preserving historical records")]
+    public async Task<ActionResult> DeleteMachine(long id, CancellationToken ct)
+        => await service.DeactivateMachine(id,ct) ? NoContent() : NotFound();
     [HttpGet("dpr")]
     [EndpointSummary("Load a project's daily DPR")]
     public async Task<ActionResult<DprResponse>> GetDpr(long projectId, DateOnly date, CancellationToken ct)
