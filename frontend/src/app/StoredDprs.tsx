@@ -16,6 +16,7 @@ export function StoredDprs({ onEditReport }: { onEditReport?: (projectId: number
   const [projects, setProjects] = useState<Lookup[]>([]), [result, setResult] = useState<ReportPage | null>(null);
   const [loading, setLoading] = useState(true), [error, setError] = useState(''), [refresh, setRefresh] = useState(0);
   const [selected, setSelected] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
   useEffect(() => {
     const abort = new AbortController(); setLoading(true); setError(''); setResult(null);
     const query = new URLSearchParams({ page: String(page), pageSize: '25' });
@@ -25,6 +26,12 @@ export function StoredDprs({ onEditReport }: { onEditReport?: (projectId: number
     return () => abort.abort();
   }, [date, project, page, refresh]);
   const resetSelection = () => { setSelected(null); setPage(1); };
+  async function deleteDpr(id: number, dateLabelText: string) {
+    if (!window.confirm(`Delete draft DPR for ${dateLabelText}? Its saved work and DPR-linked fuel will be removed.`)) return;
+    setDeletingId(id); setError('');
+    try { await api(`dpr/records/${id}`, 'DELETE'); setSelected(current => current === id ? null : current); setResult(current => current ? { ...current, items: current.items.filter(item => item.id !== id), totalCount: Math.max(0, current.totalCount - 1) } : current); }
+    catch (e) { setError((e as Error).message); } finally { setDeletingId(null); }
+  }
   return <>
     <section className="panel"><div className="section-heading"><div><h2>Stored DPRs</h2><p>Review records retrieved from the database. This screen is read-only.</p></div><button type="button" onClick={() => { setSelected(null); setRefresh(r => r + 1); }}>Refresh saved records</button></div>
       <div className="form-grid"><label>DPR date (optional)<input type="date" value={date} onChange={e => { setDate(e.target.value); resetSelection(); }} /></label>
@@ -34,7 +41,7 @@ export function StoredDprs({ onEditReport }: { onEditReport?: (projectId: number
       {error && <p role="alert" className="notice error">{error}</p>}
       {result && <><p>{result.totalCount} saved report{result.totalCount === 1 ? '' : 's'}{date ? ` on ${dateLabel(date)}` : ''}.</p>
         {result.items.length ? <div className="table-scroll"><table><caption className="sr-only">Saved daily progress reports</caption><thead><tr><th>Date</th><th>Project</th><th>Status</th><th>Vehicles</th><th>Prepared by</th><th>Last saved</th><th>View</th></tr></thead><tbody>
-          {result.items.map(r => <tr key={r.id} className={selected === r.id ? 'selected-record' : ''}><td>{dateLabel(r.reportDate)}</td><td>{r.projectName}</td><td>{r.status}</td><td>{r.vehicleCount}</td><td>{r.preparedByName}</td><td>{new Date(r.updatedAt).toLocaleString()}</td><td><button type="button" aria-label={`View DPR ${r.id} for ${r.projectName} on ${r.reportDate}`} onClick={() => setSelected(r.id)}>View DPR</button></td></tr>)}
+          {result.items.map(r => <tr key={r.id} className={selected === r.id ? 'selected-record' : ''}><td>{dateLabel(r.reportDate)}</td><td>{r.projectName}</td><td>{r.status}</td><td>{r.vehicleCount}</td><td>{r.preparedByName}</td><td>{new Date(r.updatedAt).toLocaleString()}</td><td><button type="button" aria-label={`View DPR ${r.id} for ${r.projectName} on ${r.reportDate}`} onClick={() => setSelected(r.id)}>View DPR</button>{r.status === 'DRAFT' && <button type="button" disabled={deletingId === r.id} onClick={() => void deleteDpr(r.id, dateLabel(r.reportDate))}>{deletingId === r.id ? 'Deleting...' : 'Delete'}</button>}</td></tr>)}
         </tbody></table></div> : <p className="empty">No saved DPRs found{date || project ? ' for these filters. Clear the filters to see other reports.' : '. Save a report in Daily DPR, then return here to review it.'}</p>}
         <div className="section-heading pagination"><button type="button" disabled={page === 1} onClick={() => { setSelected(null); setPage(p => p - 1); }}>Previous page</button><span>Page {page} of {Math.max(1, Math.ceil(result.totalCount / result.pageSize))}</span><button type="button" disabled={page * result.pageSize >= result.totalCount} onClick={() => { setSelected(null); setPage(p => p + 1); }}>Next page</button></div>
       </>}

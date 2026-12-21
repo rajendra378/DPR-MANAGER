@@ -32,6 +32,7 @@ public interface IOperationsService
     Task<long> Restock(RestockRequest request, CancellationToken ct);
     Task<StoredDprPage> StoredDprs(DateOnly? date, long? projectId, int page, int pageSize, CancellationToken ct);
     Task<StoredDprDetail?> StoredDpr(long id, CancellationToken ct);
+    Task<bool> DeleteDpr(long id, CancellationToken ct);
 }
 
 public sealed class OperationsService(NpgsqlDataSource source) : IOperationsService
@@ -71,6 +72,18 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
         var persons=await Query<Lookup>(c,"SELECT person_id id,person_name name,role type FROM persons WHERE person_id=ANY($1)",ct,personIds);
         await tx.CommitAsync(ct);
         return new(report,h.ProjectName,h.PreparedByName,h.UpdatedAt,machines,companies,locations,persons);
+    }
+
+    public async Task<bool> DeleteDpr(long id, CancellationToken ct)
+    {
+        await using var c=await source.OpenConnectionAsync(ct);
+        await using var tx=await c.BeginTransactionAsync(ct);
+        var reports=await Query<Lookup>(c,"SELECT report_id id,status name FROM daily_reports WHERE report_id=$1 FOR UPDATE",ct,id);
+        if(reports.Count==0){await tx.RollbackAsync(ct);return false;}
+        if(reports[0].Name!="DRAFT") throw new InvalidOperationException("Only draft DPRs can be deleted.");
+        await Execute(c,"UPDATE diesel_issues SET summary_id=NULL WHERE summary_id IN (SELECT s.summary_id FROM machine_shift_summaries s JOIN machine_daily_summaries d USING(daily_summary_id) WHERE d.report_id=$1)",ct,id);
+        await Execute(c,"DELETE FROM daily_reports WHERE report_id=$1",ct,id);
+        await tx.CommitAsync(ct); return true;
     }
     private static NpgsqlCommand Command(NpgsqlConnection connection, string sql, params object?[] args)
     {

@@ -86,6 +86,10 @@ public sealed class OperationsController(IOperationsService service) : Controlle
         var result=await service.StoredDpr(id,ct);
         return result is null ? NotFound() : Ok(result);
     }
+    [HttpDelete("dpr/records/{id:long}")]
+    [EndpointSummary("Delete a draft DPR while protecting submitted and approved reports")]
+    public async Task<ActionResult> DeleteStoredDpr(long id,CancellationToken ct)
+        => await service.DeleteDpr(id,ct) ? NoContent() : NotFound();
     [HttpPut("dpr")]
     [EndpointSummary("Save a complete draft DPR, including own and external vehicles")]
     public async Task<ActionResult<DprResponse>> SaveDpr(SaveDprRequest request,CancellationToken ct) => Ok(await service.SaveDpr(request,ct));
