@@ -19,6 +19,10 @@ public sealed class OperationsController(IOperationsService service) : Controlle
         var result=await service.CreateMaster(kind,request,ct);
         return Created("/api/masters",result);
     }
+    [HttpGet("masters/companies")]
+    [EndpointSummary("Load currently active registered companies")]
+    public async Task<ActionResult<IReadOnlyList<Lookup>>> Companies(CancellationToken ct)
+        => Ok(await service.ActiveCompanies(ct));
     [HttpPut("masters/companies/{id:long}")]
     [EndpointSummary("Edit a registered company name or ownership")]
     public async Task<ActionResult<Lookup>> UpdateCompany(long id, MasterRequest request, CancellationToken ct)

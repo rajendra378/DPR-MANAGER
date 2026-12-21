@@ -8,6 +8,7 @@ public interface IOperationsService
 {
     Task<Masters> Masters(CancellationToken ct);
     Task<Lookup> CreateMaster(string kind, MasterRequest request, CancellationToken ct);
+    Task<IReadOnlyList<Lookup>> ActiveCompanies(CancellationToken ct);
     Task<Lookup?> UpdateCompany(long companyId, MasterRequest request, CancellationToken ct);
     Task<bool> DeactivateCompany(long companyId, CancellationToken ct);
     Task<DprResponse?> GetDpr(long projectId, DateOnly date, CancellationToken ct);
@@ -149,6 +150,12 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
             default: throw new ArgumentException("Unknown master record type.");
         }
         return new(id, r.Name.Trim(), r.Type, r.CompanyId, r.ProjectId);
+    }
+
+    public async Task<IReadOnlyList<Lookup>> ActiveCompanies(CancellationToken ct)
+    {
+        await using var c=await source.OpenConnectionAsync(ct);
+        return await Query<Lookup>(c,"SELECT company_id id,company_name name,company_type type FROM companies WHERE active ORDER BY company_name",ct);
     }
 
     public async Task<Lookup?> UpdateCompany(long companyId, MasterRequest r, CancellationToken ct)
