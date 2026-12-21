@@ -21,7 +21,7 @@ export function App() {
   }
   useEffect(() => { void refresh(); }, []);
   return <div className="app-shell"><header className="site-header"><div className="site-brand"><div className="brand-mark">RW</div><div className="brand-copy"><strong>RoadWorks</strong><span>Fleet & DPR</span></div></div>
-    <nav className="main-navigation" aria-label="Main navigation">{['Daily DPR', 'Diesel', 'Setup', 'Stored DPRs', 'Records'].map(item => <button key={item} title={item} className={`nav-item ${page === item ? 'active' : ''}`} onClick={() => {
+    <nav className="main-navigation" aria-label="Main navigation">{['Daily DPR', 'Diesel', 'Setup', 'Records'].map(item => <button key={item} title={item} className={`nav-item ${page === item ? 'active' : ''}`} onClick={() => {
       if (page === item) return;
       setPage(item);
     }}><span className="nav-dot" />{item}</button>)}</nav><span className="user-pill site-user-pill">Fleet & diesel records</span></header>
@@ -32,7 +32,6 @@ export function App() {
         <div className={`page-view ${page === 'Daily DPR' ? 'active' : ''}`} aria-hidden={page !== 'Daily DPR'}><Dpr m={masters} onMastersChanged={refresh} /></div>
         <div className={`page-view ${page === 'Diesel' ? 'active' : ''}`} aria-hidden={page !== 'Diesel'}><Diesel m={masters} /></div>
         <div className={`page-view ${page === 'Setup' ? 'active' : ''}`} aria-hidden={page !== 'Setup'}><Setup m={masters} refresh={refresh} /></div>
-        <div className={`page-view ${page === 'Stored DPRs' ? 'active' : ''}`} aria-hidden={page !== 'Stored DPRs'}><StoredDprs /></div>
         <div className={`page-view ${page === 'Records' ? 'active' : ''}`} aria-hidden={page !== 'Records'}><StoredDprs /></div>
       </>}
     </main></div>;

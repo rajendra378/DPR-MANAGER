@@ -49,7 +49,7 @@ Create a PostgreSQL database named `roadworks` and run `database/schema.sql` aft
 
 ### View and verify saved records
 
-Open the **Stored DPRs** tab (the fourth tab). It reads saved records from PostgreSQL, not unsaved entry-form values.
+Open the **Records** tab. It reads saved DPR records from PostgreSQL, not unsaved entry-form values.
 
 1. Leave the filters blank to browse all previous DPRs, newest first.
 2. Select a **DPR date** to find reports for that exact day, and optionally choose a **Project**.
