@@ -11,7 +11,7 @@ const name = (items: Lookup[], id: number | null | undefined) => id == null ? 'N
 const locationName = (items: Lookup[], id: number | null | undefined, text: string | null | undefined) => text || name(items, id);
 const reading = (value: number | null) => value === null ? 'Not recorded' : litres(value);
 
-export function StoredDprs() {
+export function StoredDprs({ onEditReport }: { onEditReport?: (projectId: number, date: string) => void }) {
   const [date, setDate] = useState(''), [project, setProject] = useState(''), [page, setPage] = useState(1);
   const [projects, setProjects] = useState<Lookup[]>([]), [result, setResult] = useState<ReportPage | null>(null);
   const [loading, setLoading] = useState(true), [error, setError] = useState(''), [refresh, setRefresh] = useState(0);
@@ -39,11 +39,11 @@ export function StoredDprs() {
         <div className="section-heading pagination"><button type="button" disabled={page === 1} onClick={() => { setSelected(null); setPage(p => p - 1); }}>Previous page</button><span>Page {page} of {Math.max(1, Math.ceil(result.totalCount / result.pageSize))}</span><button type="button" disabled={page * result.pageSize >= result.totalCount} onClick={() => { setSelected(null); setPage(p => p + 1); }}>Next page</button></div>
       </>}
     </section>
-    {selected !== null && <SavedReport key={`${selected}:${refresh}`} id={selected} onClose={() => setSelected(null)} />}
+    {selected !== null && <SavedReport key={`${selected}:${refresh}`} id={selected} onClose={() => setSelected(null)} onEditReport={onEditReport} />}
   </>;
 }
 
-function SavedReport({ id, onClose }: { id: number; onClose: () => void }) {
+function SavedReport({ id, onClose, onEditReport }: { id: number; onClose: () => void; onEditReport?: (projectId: number, date: string) => void }) {
   const reportElement = useRef<HTMLElement>(null);
   const [detail, setDetail] = useState<Detail | null>(null), [error, setError] = useState(''), [retry, setRetry] = useState(0);
   const [fuel, setFuel] = useState<DieselDay | null>(null), [fuelError, setFuelError] = useState('');
@@ -65,7 +65,7 @@ function SavedReport({ id, onClose }: { id: number; onClose: () => void }) {
   const reportVehicles = new Set(report.rows.map(r => r.machineId));
   const vehicleFuel = fuel?.issues.filter(i => reportVehicles.has(i.machineId));
   return <section ref={reportElement} tabIndex={-1} className="panel saved-report" aria-label="Saved DPR details">
-    <div className="section-heading"><div><p className="eyebrow">Saved report #{report.id} · Read only</p><h2>{detail.projectName} · {dateLabel(report.reportDate)}</h2></div><button type="button" onClick={onClose}>Close report</button></div>
+    <div className="section-heading"><div><p className="eyebrow">Saved report #{report.id} · {report.status === 'DRAFT' ? 'Draft' : 'Read only'}</p><h2>{detail.projectName} · {dateLabel(report.reportDate)}</h2></div><div><button type="button" onClick={onClose}>Close report</button>{report.status === 'DRAFT' && <button type="button" className="primary" onClick={() => onEditReport?.(report.projectId, report.reportDate)}>Edit draft in Daily DPR</button>}</div></div>
     <dl className="report-metadata"><div><dt>Status</dt><dd>{report.status}</dd></div><div><dt>Prepared by</dt><dd>{detail.preparedByName}</dd></div><div><dt>Last saved</dt><dd>{new Date(detail.updatedAt).toLocaleString()}</dd></div><div><dt>Vehicles</dt><dd>{reportVehicles.size}</dd></div></dl>
     <p><strong>Report remarks:</strong> {report.remarks || 'Not recorded'}</p>
     {['OWN', 'EXTERNAL'].map(type => {

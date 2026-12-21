@@ -9,7 +9,7 @@ function Options({ items, blank = 'Select...' }: { items: Lookup[]; blank?: stri
 function Shifts() { return <><option value="MORNING">Morning</option><option value="NIGHT">Evening / Night</option></>; }
 const numberOrNull = (value: string) => value === '' ? null : Number(value);
 
-export function Dpr({ m, onMastersChanged }: { m: Masters; onMastersChanged?: () => Promise<void> }) {
+export function Dpr({ m, onMastersChanged, target }: { m: Masters; onMastersChanged?: () => Promise<void>; target?: { projectId: number; date: string } | null }) {
   const [date, setDate] = useState(today), [project, setProject] = useState(m.projects[0]?.id || 0), [recorder, setRecorder] = useState(m.users[0]?.id || 0);
   const [remarks, setRemarks] = useState(''), [rows, setRows] = useState<Row[]>([]), [status, setStatus] = useState('DRAFT');
   const [busy, setBusy] = useState(false), [loaded, setLoaded] = useState(false), [dirty, setDirty] = useState(false);
@@ -26,6 +26,7 @@ export function Dpr({ m, onMastersChanged }: { m: Masters; onMastersChanged?: ()
   const locations = m.locations.filter(l => l.projectId === project);
   const resolveLocationId = (value: string) => locations.find(l => l.name.trim().toLowerCase() === value.trim().toLowerCase())?.id ?? null;
   const locationLabel = (location: { locationId: number | null; locationText: string | null }) => location.locationText || locations.find(l => l.id === location.locationId)?.name || 'Not recorded';
+  useEffect(() => { if (target) { setProject(target.projectId); setDate(target.date); } }, [target]);
   useEffect(() => {
     const abort = new AbortController();
     setRows([]); setRemarks(''); setStatus('DRAFT'); setLoaded(false); setDirty(false); setError(''); setMessage(''); setBusy(false); setExpandedLocations({}); setExpandedAllocations({});
