@@ -22,16 +22,16 @@ export function App() {
   }
   useEffect(() => { void refresh(); }, []);
   return <div className="app-shell"><header className="site-header"><div className="site-brand"><div className="brand-mark">RW</div><div className="brand-copy"><strong>RoadWorks</strong><span>Fleet & DPR</span></div></div>
-    <nav className="main-navigation" aria-label="Main navigation">{['Daily DPR', 'Diesel', 'Setup', 'Records'].map(item => <button key={item} title={item} className={`nav-item ${page === item ? 'active' : ''}`} onClick={() => {
+    <nav className="main-navigation" aria-label="Main navigation">{['Daily DPR', 'Diesel tab', 'Setup', 'Records'].map(item => <button key={item} title={item} className={`nav-item ${page === item ? 'active' : ''}`} onClick={() => {
       if (page === item) return;
       setPage(item);
     }}><span className="nav-dot" />{item}</button>)}</nav><span className="user-pill site-user-pill">Fleet & diesel records</span></header>
-    <main className="main-content"><header className="topbar"><div><p className="eyebrow">Construction operations</p><h1>{page}</h1></div></header>
+    <main className="main-content">{page !== 'Diesel tab' && <header className="topbar"><div><p className="eyebrow">Construction operations</p><h1>{page}</h1></div></header>}
       {error && <div role="alert" className="notice error">{error} <button onClick={() => void refresh()}>Retry connection</button></div>}
       {loading ? <p role="status">Loading companies and vehicles…</p> : !error && <>
         {!masters.users.length && page !== 'Stored DPRs' && <div className="notice">Add a recorder in Setup before saving operational records.</div>}
         <div className={`page-view ${page === 'Daily DPR' ? 'active' : ''}`} aria-hidden={page !== 'Daily DPR'}><Dpr m={masters} onMastersChanged={refresh} target={dprTarget} /></div>
-        <div className={`page-view ${page === 'Diesel' ? 'active' : ''}`} aria-hidden={page !== 'Diesel'}><Diesel m={masters} /></div>
+        <div className={`page-view ${page === 'Diesel tab' ? 'active' : ''}`} aria-hidden={page !== 'Diesel tab'}><Diesel m={masters} /></div>
         <div className={`page-view ${page === 'Setup' ? 'active' : ''}`} aria-hidden={page !== 'Setup'}><Setup m={masters} refresh={refresh} /></div>
         <div className={`page-view ${page === 'Records' ? 'active' : ''}`} aria-hidden={page !== 'Records'}><StoredDprs onEditReport={(projectId, date) => { setDprTarget({ projectId, date }); setPage('Daily DPR'); }} /></div>
       </>}
@@ -62,7 +62,7 @@ function Diesel({ m }: { m: Masters }) {
       setMessage('Diesel delivery saved.'); await loadDiesel();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
-  return <div data-dirty={Boolean(delivery || supplier)}><section className="panel"><h2>Diesel register</h2><p>Select one date or an inclusive date range, then click Get.</p><div className="form-grid">
+  return <div data-dirty={Boolean(delivery || supplier)}><section className="panel diesel-range-search"><h2>Diesel details by date</h2><p>Select one date or an inclusive date range, then click Get.</p><div className="form-grid">
     <label>From date<input type="date" required value={date} disabled={busy} onChange={e => { if (e.target.value) { setDate(e.target.value); setDay(null); setMessage(''); } }} /></label><label>To date<input type="date" required value={toDate} disabled={busy} onChange={e => { if (e.target.value) { setToDate(e.target.value); setDay(null); setMessage(''); } }} /></label><div className="filter-action"><button type="button" className="primary" disabled={busy || loading} onClick={() => void loadDiesel()}>{loading ? 'Loading...' : 'Get'}</button></div></div></section>
     {error && <p className="notice error" role="alert">{error} <button onClick={() => void loadDiesel()}>Reload records</button></p>}{message && <p className="notice" role="status">{message}</p>}
     <section className="panel diesel-range-results"><div className="registered-companies-actions"><button type="button" className="registered-companies-button" disabled={!day} onClick={() => setRangeExpanded(value => !value)}>Diesel details by date</button>{day && <button type="button" onClick={() => setRangeExpanded(value => !value)}>{rangeExpanded ? 'Collapse' : 'Expand'}</button>}</div>{day && rangeExpanded ? <div className="table-scroll"><table><thead><tr><th>Date</th><th>Opening stock</th><th>Morning</th><th>Evening / Night</th><th>Used diesel</th><th>Available stock</th></tr></thead><tbody>{day.days.map(item => <tr key={item.issueDate}><td>{item.issueDate}</td><td className="numeric">{litres(item.openingStockLitres)} L</td><td className="numeric">{litres(item.morningLitres)} L</td><td className="numeric">{litres(item.nightLitres)} L</td><td className="numeric">{litres(item.usedDieselLitres)} L</td><td className="numeric">{litres(item.availableStockLitres)} L</td></tr>)}</tbody><tfoot><tr><th>Range total</th><th className="numeric">{litres(day.openingStockLitres)} L</th><th className="numeric">{litres(day.morningLitres)} L</th><th className="numeric">{litres(day.nightLitres)} L</th><th className="numeric">{litres(day.usedDieselLitres)} L</th><th className="numeric">{litres(day.availableStockLitres)} L</th></tr></tfoot></table></div> : !day ? <p className="empty">Select the dates and click Get to load diesel details.</p> : null}</section>
