@@ -90,6 +90,25 @@ public sealed class OperationsController(IOperationsService service) : Controlle
     [EndpointSummary("Delete a draft DPR while protecting submitted and approved reports")]
     public async Task<ActionResult> DeleteStoredDpr(long id,CancellationToken ct)
         => await service.DeleteDpr(id,ct) ? NoContent() : NotFound();
+    [HttpPost("dpr/{id:long}/images")]
+    [RequestSizeLimit(10_500_000)]
+    [EndpointSummary("Attach an image to a draft DPR")]
+    public async Task<ActionResult<DprImageResponse>> AddDprImage(long id, IFormFile image, CancellationToken ct)
+    {
+        if(image is null || image.Length==0) return BadRequest(new { detail="Select an image file." });
+        await using var stream=image.OpenReadStream();
+        await using var memory=new MemoryStream();
+        await stream.CopyToAsync(memory,ct);
+        var result=await service.AddDprImage(id,image.FileName,image.ContentType,memory.ToArray(),ct);
+        return Created($"/api/dpr/images/{result.Id}",result);
+    }
+    [HttpGet("dpr/images/{imageId:long}")]
+    [EndpointSummary("Download a DPR image attachment")]
+    public async Task<IActionResult> GetDprImage(long imageId,CancellationToken ct)
+    {
+        var image=await service.GetDprImage(imageId,ct);
+        return image is null ? NotFound() : File(image.Value.Data,image.Value.ContentType,image.Value.FileName);
+    }
     [HttpPut("dpr")]
     [EndpointSummary("Save a complete draft DPR, including own and external vehicles")]
     public async Task<ActionResult<DprResponse>> SaveDpr(SaveDprRequest request,CancellationToken ct) => Ok(await service.SaveDpr(request,ct));

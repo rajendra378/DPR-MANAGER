@@ -18,7 +18,9 @@ public sealed record DprRow(long MachineId, string Shift, decimal? WorkingDay, i
 /// <summary>A complete daily report to create or replace while in draft.</summary>
 public sealed record SaveDprRequest(DateOnly ReportDate, long ProjectId, long PreparedBy, string? Remarks, IReadOnlyList<DprRow> Rows);
 /// <summary>A saved daily report.</summary>
-public sealed record DprResponse(long Id, DateOnly ReportDate, long ProjectId, long PreparedBy, string Status, string? Remarks, IReadOnlyList<DprRow> Rows);
+public sealed record DprResponse(long Id, DateOnly ReportDate, long ProjectId, long PreparedBy, string Status, string? Remarks, IReadOnlyList<DprRow> Rows, IReadOnlyList<DprImageResponse>? Images = null);
+/// <summary>Metadata for an image attached to a daily DPR.</summary>
+public sealed record DprImageResponse(long Id, string FileName, string ContentType, long FileSize, DateTimeOffset CreatedAt);
 /// <summary>A dated, shift-specific diesel issue.</summary>
 public sealed record DieselRequest(DateOnly IssueDate, long MachineId, string? Shift, decimal QuantityLitres, long IssuedBy, string? Remarks);
 /// <summary>A diesel issue including its vehicle and owning company.</summary>

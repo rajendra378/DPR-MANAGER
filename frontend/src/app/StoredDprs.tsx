@@ -74,6 +74,7 @@ function SavedReport({ id, onClose, onEditReport }: { id: number; onClose: () =>
   return <section ref={reportElement} tabIndex={-1} className="panel saved-report" aria-label="Saved DPR details">
     <div className="section-heading"><div><p className="eyebrow">Saved report #{report.id} · {report.status === 'DRAFT' ? 'Draft' : 'Read only'}</p><h2>{detail.projectName} · {dateLabel(report.reportDate)}</h2></div><div><button type="button" onClick={onClose}>Close report</button>{report.status === 'DRAFT' && <button type="button" className="primary" onClick={() => onEditReport?.(report.projectId, report.reportDate)}>Edit draft in Daily DPR</button>}</div></div>
     <dl className="report-metadata"><div><dt>Status</dt><dd>{report.status}</dd></div><div><dt>Prepared by</dt><dd>{detail.preparedByName}</dd></div><div><dt>Last saved</dt><dd>{new Date(detail.updatedAt).toLocaleString()}</dd></div><div><dt>Vehicles</dt><dd>{reportVehicles.size}</dd></div></dl>
+    {report.images?.length ? <div><strong>Daily DPR images:</strong><ul className="stored-details-list dpr-images-list">{report.images.map(image => <li key={image.id}><a href={`/api/dpr/images/${image.id}`} target="_blank" rel="noreferrer">{image.fileName}</a> ({Math.max(1, Math.round(image.fileSize / 1024))} KB)</li>)}</ul></div> : null}
     <p><strong>Report remarks:</strong> {report.remarks || 'Not recorded'}</p>
     {['OWN', 'EXTERNAL'].map(type => {
       const rows = report.rows.filter(r => type === 'OWN' ? owner(r.machineId)?.type === 'OWN' : owner(r.machineId)?.type !== 'OWN');

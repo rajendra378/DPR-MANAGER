@@ -101,6 +101,20 @@ GET {{baseUrl}}/api/dpr?projectId=1&date=2026-12-20
 ### Missing report returns 404
 GET {{baseUrl}}/api/dpr?projectId=999999&date=2026-12-20
 
+### Attach an image to a saved draft DPR (multipart/form-data; use a report id)
+POST {{baseUrl}}/api/dpr/1/images
+Content-Type: multipart/form-data; boundary=----RoadWorksImage
+
+------RoadWorksImage
+Content-Disposition: form-data; name="image"; filename="site-photo.jpg"
+Content-Type: image/jpeg
+
+< ./site-photo.jpg
+------RoadWorksImage--
+
+### Download a DPR image (use the returned image id)
+GET {{baseUrl}}/api/dpr/images/1
+
 ### Delivery
 POST {{baseUrl}}/api/diesel/restocks
 Content-Type: application/json

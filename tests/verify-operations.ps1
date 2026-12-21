@@ -102,6 +102,20 @@ try {
     Assert ((Api 'dpr/records?date=2000-01-01').totalCount -eq 0) 'Stored report exact-date filter excludes other dates'
     $storedDetail=Api "dpr/records/$($saved.id)"
     Assert ($storedDetail.report.rows.Count -eq 2 -and $storedDetail.projectName -eq 'Test road' -and $storedDetail.machines.Count -eq 2) 'Stored report details include persisted work and display labels'
+    Add-Type -AssemblyName System.Net.Http
+    $imageClient=New-Object System.Net.Http.HttpClient
+    $multipart=New-Object System.Net.Http.MultipartFormDataContent
+    $imageBytes=[Text.Encoding]::UTF8.GetBytes('image fixture')
+    $imageContent=New-Object System.Net.Http.ByteArrayContent -ArgumentList (, $imageBytes)
+    $imageContent.Headers.ContentType=New-Object System.Net.Http.Headers.MediaTypeHeaderValue('image/jpeg')
+    $multipart.Add($imageContent,'image','dpr-fixture.jpg')
+    $imageResponse=$imageClient.PostAsync("$base/dpr/$($saved.id)/images",$multipart).Result
+    Assert ([int]$imageResponse.StatusCode -eq 201) 'Draft DPR accepts an image upload'
+    $imageMetadata=$imageResponse.Content.ReadAsStringAsync().Result | ConvertFrom-Json
+    $imageDetail=Api "dpr/records/$($saved.id)"
+    Assert ($imageDetail.report.images.Count -eq 1 -and $imageDetail.report.images[0].fileName -eq 'dpr-fixture.jpg') 'Stored DPR returns attached image metadata'
+    $imageDownload=Invoke-WebRequest "$base/dpr/images/$($imageMetadata.id)" -UseBasicParsing
+    Assert ($imageDownload.StatusCode -eq 200 -and $imageDownload.Headers['Content-Type'] -like 'image/jpeg*') 'DPR image attachment can be downloaded'
     Assert ($null -eq $loaded.rows[0].endLocationId -and $loaded.rows[0].locationId -eq $location.id) 'Single location round-trips without an ending location'
     # Recreate the pre-range shape in this disposable database and verify the upgrade preserves existing point work.
     Sql $testDb 'ALTER TABLE company_work_entries DROP COLUMN end_location_id CASCADE' | Out-Null

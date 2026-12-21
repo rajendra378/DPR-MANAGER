@@ -111,6 +111,19 @@ CREATE TABLE IF NOT EXISTS daily_reports (
     UNIQUE (report_id, report_date)
 );
 
+CREATE TABLE IF NOT EXISTS daily_report_images (
+    image_id BIGSERIAL PRIMARY KEY,
+    report_id BIGINT NOT NULL REFERENCES daily_reports(report_id) ON DELETE CASCADE,
+    report_date DATE NOT NULL,
+    file_name VARCHAR(255) NOT NULL,
+    content_type VARCHAR(100) NOT NULL,
+    file_size BIGINT NOT NULL CHECK(file_size > 0 AND file_size <= 10000000),
+    image_data BYTEA NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    FOREIGN KEY (report_id, report_date) REFERENCES daily_reports(report_id, report_date)
+);
+CREATE INDEX IF NOT EXISTS idx_daily_report_images_report ON daily_report_images(report_id, created_at);
+
 CREATE TABLE IF NOT EXISTS machine_daily_summaries (
     daily_summary_id BIGSERIAL PRIMARY KEY,
     company_id BIGINT NOT NULL REFERENCES companies(company_id),

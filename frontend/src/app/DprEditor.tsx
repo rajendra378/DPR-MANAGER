@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api, ApiError, today, litres } from './operationsApi';
-import type { Masters, Row, Report, Lookup, DieselDay } from './operationsApi';
+import type { Masters, Row, Report, Lookup, DieselDay, DprImage } from './operationsApi';
 
 function Options({ items, blank = 'Select...' }: { items: Lookup[]; blank?: string }) {
   return <><option value="">{blank}</option>{items.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}</>;
@@ -15,6 +15,7 @@ export function Dpr({ m, onMastersChanged, target }: { m: Masters; onMastersChan
   const [busy, setBusy] = useState(false), [loaded, setLoaded] = useState(false), [dirty, setDirty] = useState(false);
   const [message, setMessage] = useState(''), [error, setError] = useState(''), [retry, setRetry] = useState(0);
   const [diesel, setDiesel] = useState<DieselDay | null>(null), [dieselError, setDieselError] = useState('');
+  const [selectedImages, setSelectedImages] = useState<File[]>([]), [attachedImages, setAttachedImages] = useState<DprImage[]>([]);
   const [expandedLocations, setExpandedLocations] = useState<Record<number, number>>({});
   const [expandedAllocations, setExpandedAllocations] = useState<Record<number, number>>({});
   const [companyForm, setCompanyForm] = useState<{ row: number; allocation: number } | null>(null);
@@ -29,11 +30,11 @@ export function Dpr({ m, onMastersChanged, target }: { m: Masters; onMastersChan
   useEffect(() => { if (target) { setProject(target.projectId); setDate(target.date); } }, [target]);
   useEffect(() => {
     const abort = new AbortController();
-    setRows([]); setRemarks(''); setStatus('DRAFT'); setLoaded(false); setDirty(false); setError(''); setMessage(''); setBusy(false); setExpandedLocations({}); setExpandedAllocations({});
+    setRows([]); setRemarks(''); setStatus('DRAFT'); setLoaded(false); setDirty(false); setError(''); setMessage(''); setBusy(false); setExpandedLocations({}); setExpandedAllocations({}); setSelectedImages([]); setAttachedImages([]);
     if (!project) return () => abort.abort();
     setBusy(true);
     api<Report>(`dpr?projectId=${project}&date=${date}`, 'GET', undefined, abort.signal).then(r => {
-      setRows(r.rows.map(row => ({ ...row, shift: row.shift === 'NIGHT' ? 'NIGHT' : 'MORNING' }))); setRemarks(r.remarks || ''); setRecorder(r.preparedBy); setStatus(r.status); setLoaded(true); setMessage('Saved DPR loaded.');
+      setRows(r.rows.map(row => ({ ...row, shift: row.shift === 'NIGHT' ? 'NIGHT' : 'MORNING' }))); setRemarks(r.remarks || ''); setRecorder(r.preparedBy); setStatus(r.status); setAttachedImages(r.images || []); setLoaded(true); setMessage('Saved DPR loaded.');
     }).catch(e => {
       if (abort.signal.aborted) return;
       if (e instanceof ApiError && e.status === 404) { setLoaded(true); setMessage('New DPR - add vehicles below.'); } else setError(e.message);
@@ -96,7 +97,9 @@ export function Dpr({ m, onMastersChanged, target }: { m: Masters; onMastersChan
     e.preventDefault(); setBusy(true); setError(''); setMessage('');
     try {
       const r = await api<Report>('dpr', 'PUT', { reportDate: date, projectId: project, preparedBy: recorder, remarks, rows: rows.map(row => ({ ...row, locationId: null, endLocationId: null })) });
-      setRows(r.rows); setStatus(r.status); setDirty(false); setMessage('DPR saved successfully.');
+      const uploaded: DprImage[] = [];
+      for (const file of selectedImages) { const form = new FormData(); form.append('image', file); uploaded.push(await api<DprImage>(`dpr/${r.id}/images`, 'POST', form)); }
+      setRows(r.rows); setStatus(r.status); setAttachedImages([...(r.images || []), ...uploaded]); setSelectedImages([]); setDirty(false); setMessage('DPR saved successfully.');
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   return <form onSubmit={save} data-dirty={dirty}>
@@ -168,7 +171,7 @@ export function Dpr({ m, onMastersChanged, target }: { m: Masters; onMastersChan
           })}
         </tbody></table></div>{!rows.some(r => company(r.machineId)?.type === type) && <p className="empty">No entries. Add a vehicle above, or register one in Setup.</p>}
       </section>)}
-      <section className="panel"><label>Report remarks<textarea value={remarks} onChange={e => { setRemarks(e.target.value); setDirty(true); }} /></label><div className="section-heading"><p>{new Set(rows.map(r => r.machineId)).size} vehicles</p><button className="primary" disabled={!rows.length || !recorder}>Save daily DPR</button></div></section>
+      <section className="panel"><label>Daily DPR images<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple onChange={e => { setSelectedImages(Array.from(e.target.files || [])); setDirty(true); }} /></label>{selectedImages.length > 0 && <p>{selectedImages.length} image{selectedImages.length === 1 ? '' : 's'} selected for upload.</p>}{attachedImages.length > 0 && <ul className="dpr-images-list">{attachedImages.map(image => <li key={image.id}><a href={`/api/dpr/images/${image.id}`} target="_blank" rel="noreferrer">{image.fileName}</a></li>)}</ul>}<label>Report remarks<textarea value={remarks} onChange={e => { setRemarks(e.target.value); setDirty(true); }} /></label><div className="section-heading"><p>{new Set(rows.map(r => r.machineId)).size} vehicles</p><button className="primary" disabled={!rows.length || !recorder}>Save daily DPR</button></div></section>
     </fieldset>
   </form>;
 }

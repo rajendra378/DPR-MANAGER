@@ -34,6 +34,8 @@ public interface IOperationsService
     Task<StoredDprPage> StoredDprs(DateOnly? date, long? projectId, int page, int pageSize, CancellationToken ct);
     Task<StoredDprDetail?> StoredDpr(long id, CancellationToken ct);
     Task<bool> DeleteDpr(long id, CancellationToken ct);
+    Task<DprImageResponse> AddDprImage(long reportId, string fileName, string contentType, byte[] data, CancellationToken ct);
+    Task<(byte[] Data, string ContentType, string FileName)?> GetDprImage(long imageId, CancellationToken ct);
 }
 
 public sealed class OperationsService(NpgsqlDataSource source) : IOperationsService
@@ -85,6 +87,27 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
         await Execute(c,"UPDATE diesel_issues SET summary_id=NULL WHERE summary_id IN (SELECT s.summary_id FROM machine_shift_summaries s JOIN machine_daily_summaries d USING(daily_summary_id) WHERE d.report_id=$1)",ct,id);
         await Execute(c,"DELETE FROM daily_reports WHERE report_id=$1",ct,id);
         await tx.CommitAsync(ct); return true;
+    }
+    public async Task<DprImageResponse> AddDprImage(long reportId,string fileName,string contentType,byte[] data,CancellationToken ct)
+    {
+        Text(fileName,"Image file name",255); Require(data.Length>0 && data.Length<=10_000_000,"Image must be between 1 byte and 10 MB.");
+        Require(contentType is "image/jpeg" or "image/png" or "image/webp" or "image/gif","Only JPEG, PNG, WEBP and GIF images are supported.");
+        await using var c=await source.OpenConnectionAsync(ct);
+        var reports=await Query<Lookup>(c,"SELECT report_id id,status name FROM daily_reports WHERE report_id=$1",ct,reportId);
+        Require(reports.Count==1,"Saved DPR was not found.");
+        if(reports[0].Name!="DRAFT") throw new InvalidOperationException("Only draft DPRs can receive new images.");
+        var dates=await Query<Lookup>(c,"SELECT report_id id,report_date name FROM daily_reports WHERE report_id=$1",ct,reportId);
+        await using var command=Command(c,"INSERT INTO daily_report_images(report_id,report_date,file_name,content_type,file_size,image_data) VALUES($1,$2,$3,$4,$5,$6) RETURNING image_id",reportId,DateOnly.Parse(dates[0].Name),fileName,contentType,data.LongLength,data);
+        var id=Convert.ToInt64(await command.ExecuteScalarAsync(ct));
+        return new(id,fileName,contentType,data.LongLength,DateTimeOffset.UtcNow);
+    }
+    public async Task<(byte[] Data,string ContentType,string FileName)?> GetDprImage(long imageId,CancellationToken ct)
+    {
+        await using var c=await source.OpenConnectionAsync(ct);
+        await using var command=Command(c,"SELECT image_data,content_type,file_name FROM daily_report_images WHERE image_id=$1",imageId);
+        await using var reader=await command.ExecuteReaderAsync(ct);
+        if(!await reader.ReadAsync(ct))return null;
+        return ((byte[])reader[0],(string)reader[1],(string)reader[2]);
     }
     private static NpgsqlCommand Command(NpgsqlConnection connection, string sql, params object?[] args)
     {
@@ -312,7 +335,8 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
             LEFT JOIN vehicle_daily_diesel vd ON vd.report_id=d.report_id AND vd.machine_id=d.machine_id
             WHERE d.report_id=$1 ORDER BY s.machine_id,s.shift,e.entry_id
             """, ct, header.Id);
-        return header with { Rows = rows };
+        var images = await Query<DprImageResponse>(c,"SELECT image_id id,file_name fileName,content_type contentType,file_size fileSize,created_at createdAt FROM daily_report_images WHERE report_id=$1 ORDER BY created_at,image_id",ct,header.Id);
+        return header with { Rows = rows, Images = images };
     }
 
     public async Task<DprResponse> SaveDpr(SaveDprRequest r, CancellationToken ct)

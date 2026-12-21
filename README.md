@@ -63,6 +63,7 @@ API: `GET /api/dpr/records?date=YYYY-MM-DD&projectId=1&page=1&pageSize=25` (all 
 
 - **Setup:** register companies (Own/External), vehicles and owners, projects, locations, and recorders. Engineers/supervisors are optional. Recorders have login disabled; authentication remains unfinished.
 - **Daily DPR:** own/external tables have the same fields. Choose **Whole day** for combined readings, or Morning/Night when separate readings are known. Never mix whole-day and shift entries for a vehicle/date. Only drafts can be edited.
+- **Daily DPR images:** before the report remarks, choose one or more JPEG, PNG, WEBP or GIF images (up to 10 MB each). Images upload when the DPR is saved, remain attached to that report, and can be opened from its Records view.
 - **Vehicle diesel in Daily DPR:** every vehicle row has **Morning (L)**, **Evening/Night (L)** and a calculated **Total**. The total is stored as morning + evening/night, saved with the DPR vehicle, and synchronized into the diesel register as DPR-linked issues. Editing a draft replaces its linked fuel entries; clearing both fields removes them. The API checks available diesel stock before saving.
 - **Locations:** register chainages such as `39+700` (three digits after `+`) or names such as `36 BA`. Add any number of points/sections under one reading pair. One endpoint means work at that point; two mean work between them. Each section has optional LHS/RHS/Both and shift. Endpoints must belong to the project; either direction is supported.
 - **Dynamic DPR locations:** locations in Daily DPR are free text and can change at any time. Type a new chainage/name directly (for example `41+250` to `41+900`); existing Setup locations appear as suggestions but are not required. A typed location is stored with that DPR work entry and remains visible in Stored DPRs. The Setup location master is now optional for recurring reference points.
@@ -84,8 +85,13 @@ Back up first. Apply only missing migrations in order with `psql -v ON_ERROR_STO
 3. [003: flexible DPR entries](database/migrations/003_flexible_dpr.sql)
 4. [004: per-vehicle DPR diesel](database/migrations/004_dpr_vehicle_diesel.sql)
 5. [005: dynamic DPR locations](database/migrations/005_dynamic_dpr_locations.sql)
+6. [006: generic DPR people](database/migrations/006_generic_dpr_people.sql)
+7. [007: vendor ownership](database/migrations/007_vendor_ownership.sql)
+8. [008: master starting dates](database/migrations/008_master_start_dates.sql)
+9. [009: master register controls](database/migrations/009_master_register_controls.sql)
+10. [010: daily DPR images](database/migrations/010_daily_dpr_images.sql)
 
-Use [schema.sql](database/schema.sql) only for an empty database; do not rerun migrations. Migration 001 assigns existing vehicles to an Own company; review ownership. Migration 003 preserves meter readings and backfills location lists, including recognized LHS/RHS/BOTH values. Migration 004 leaves old fuel records as manual and does not guess DPR fuel. Migration 005 leaves existing location IDs intact and enables free-text DPR locations. Original remarks remain intact; company allocations are not guessed from free text.
+Use [schema.sql](database/schema.sql) only for an empty database; do not rerun migrations. Migration 001 assigns existing vehicles to an Own company; review ownership. Migration 003 preserves meter readings and backfills location lists, including recognized LHS/RHS/BOTH values. Migration 004 leaves old fuel records as manual and does not guess DPR fuel. Migration 005 leaves existing location IDs intact and enables free-text DPR locations. Migration 010 creates the attachment table; existing DPRs start with no images. Original remarks remain intact; company allocations are not guessed from free text.
 
 API work rows now contain `locations` and `allocations` arrays plus `workStatus`. The legacy scalar `locationId`/`endLocationId` request remains accepted when `locations` is omitted. Use `DAILY` for combined readings; nested location/allocation shifts are MORNING, NIGHT or null. New diesel issues accept null shift when the source does not specify it.
 
