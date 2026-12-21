@@ -27,6 +27,7 @@ public interface IOperationsService
     Task<DprResponse> SaveDpr(SaveDprRequest request, CancellationToken ct);
     Task<DieselDayResponse> DieselDay(DateOnly date, CancellationToken ct);
     Task<DieselRangeResponse> DieselRange(DateOnly fromDate, DateOnly toDate, CancellationToken ct);
+    Task<DieselVehicleRangeResponse?> DieselVehicleRange(long machineId, DateOnly fromDate, DateOnly toDate, CancellationToken ct);
     Task<DieselResponse> IssueDiesel(DieselRequest request, CancellationToken ct);
     Task<StockResponse> Stock(CancellationToken ct);
     Task<long> Restock(RestockRequest request, CancellationToken ct);
@@ -505,6 +506,26 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
         var unknown = days.Sum(day => day.UnknownLitres);
         var used = days.Sum(day => day.UsedDieselLitres);
         return new(fromDate, toDate, opening, morning, night, unknown, used, opening - used, days);
+    }
+
+    public async Task<DieselVehicleRangeResponse?> DieselVehicleRange(long machineId, DateOnly fromDate, DateOnly toDate, CancellationToken ct)
+    {
+        Require(machineId > 0,"Select a vehicle."); Require(fromDate != default && toDate != default,"Select both diesel dates.");
+        Require(toDate >= fromDate,"To date cannot be before From date."); Require(toDate.DayNumber-fromDate.DayNumber<=366,"Diesel range cannot exceed 367 days.");
+        await using var c=await source.OpenConnectionAsync(ct);
+        var machines=await Query<Lookup>(c,"SELECT m.machine_id id,m.machine_name_or_number name,c.company_name type FROM machines m JOIN companies c USING(company_id) WHERE m.machine_id=$1",ct,machineId);
+        if(machines.Count==0)return null;
+        var days=await Query<DieselVehicleRangeDay>(c,"""
+            SELECT dates.issue_date::date issueDate,
+                COALESCE(SUM(d.quantity_litres) FILTER(WHERE d.shift='MORNING'),0) morningLitres,
+                COALESCE(SUM(d.quantity_litres) FILTER(WHERE d.shift='NIGHT'),0) nightLitres,
+                COALESCE(SUM(d.quantity_litres) FILTER(WHERE d.shift IS NULL),0) unknownLitres,
+                COALESCE(SUM(d.quantity_litres),0) totalLitres
+            FROM generate_series($1::date,$2::date,interval '1 day') dates(issue_date)
+            LEFT JOIN diesel_issues d ON d.issue_date=dates.issue_date AND d.machine_id=$3
+            GROUP BY dates.issue_date ORDER BY dates.issue_date
+            """,ct,fromDate,toDate,machineId);
+        return new(machineId,machines[0].Name,machines[0].Type!,fromDate,toDate,days.Sum(x=>x.MorningLitres),days.Sum(x=>x.NightLitres),days.Sum(x=>x.UnknownLitres),days.Sum(x=>x.TotalLitres),days);
     }
 
     public async Task<DieselResponse> IssueDiesel(DieselRequest r,CancellationToken ct)

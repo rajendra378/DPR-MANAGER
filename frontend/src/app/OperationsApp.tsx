@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 
 import { api, today, litres } from './operationsApi';
-import type { Lookup, Masters, DieselDay, DieselRange } from './operationsApi';
+import type { Lookup, Masters, DieselDay, DieselRange, DieselVehicleRange } from './operationsApi';
 import { Dpr } from './DprEditor';
 import { StoredDprs } from './StoredDprs';
 import { MasterRegisters } from './MasterRegisters';
@@ -42,11 +42,18 @@ function Diesel({ m }: { m: Masters }) {
   const [date, setDate] = useState(today), [toDate, setToDate] = useState(today), [day, setDay] = useState<DieselRange | null>(null), [rangeExpanded, setRangeExpanded] = useState(true);
   const [recorder] = useState(m.users[0]?.id || 0), [delivery, setDelivery] = useState(''), [supplier, setSupplier] = useState('');
   const [busy, setBusy] = useState(false), [loading, setLoading] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
+  const [vehicleId, setVehicleId] = useState(m.machines[0]?.id || 0), [vehicleFromDate, setVehicleFromDate] = useState(today), [vehicleToDate, setVehicleToDate] = useState(today), [vehicleRange, setVehicleRange] = useState<DieselVehicleRange | null>(null), [vehicleRangeExpanded, setVehicleRangeExpanded] = useState(true), [vehicleRangeLoading, setVehicleRangeLoading] = useState(false), [vehicleRangeError, setVehicleRangeError] = useState('');
   async function loadDiesel() {
     setLoading(true); setError('');
     try { setDay(await api<DieselRange>(`diesel/range?fromDate=${date}&toDate=${toDate}`)); setRangeExpanded(true); }
     catch (e) { setError((e as Error).message); }
     finally { setLoading(false); }
+  }
+  async function loadVehicleDiesel() {
+    setVehicleRangeLoading(true); setVehicleRangeError('');
+    try { setVehicleRange(await api<DieselVehicleRange>(`diesel/vehicle-range?machineId=${vehicleId}&fromDate=${vehicleFromDate}&toDate=${vehicleToDate}`)); setVehicleRangeExpanded(true); }
+    catch (e) { setVehicleRangeError((e as Error).message); }
+    finally { setVehicleRangeLoading(false); }
   }
   async function save(e: FormEvent) {
     e.preventDefault(); setBusy(true); setError(''); setMessage('');
@@ -60,6 +67,7 @@ function Diesel({ m }: { m: Masters }) {
     {error && <p className="notice error" role="alert">{error} <button onClick={() => void loadDiesel()}>Reload records</button></p>}{message && <p className="notice" role="status">{message}</p>}
     <section className="panel diesel-range-results"><div className="registered-companies-actions"><button type="button" className="registered-companies-button" disabled={!day} onClick={() => setRangeExpanded(value => !value)}>Diesel details by date</button>{day && <button type="button" onClick={() => setRangeExpanded(value => !value)}>{rangeExpanded ? 'Collapse' : 'Expand'}</button>}</div>{day && rangeExpanded ? <div className="table-scroll"><table><thead><tr><th>Date</th><th>Opening stock</th><th>Morning</th><th>Evening / Night</th><th>Used diesel</th><th>Available stock</th></tr></thead><tbody>{day.days.map(item => <tr key={item.issueDate}><td>{item.issueDate}</td><td className="numeric">{litres(item.openingStockLitres)} L</td><td className="numeric">{litres(item.morningLitres)} L</td><td className="numeric">{litres(item.nightLitres)} L</td><td className="numeric">{litres(item.usedDieselLitres)} L</td><td className="numeric">{litres(item.availableStockLitres)} L</td></tr>)}</tbody><tfoot><tr><th>Range total</th><th className="numeric">{litres(day.openingStockLitres)} L</th><th className="numeric">{litres(day.morningLitres)} L</th><th className="numeric">{litres(day.nightLitres)} L</th><th className="numeric">{litres(day.usedDieselLitres)} L</th><th className="numeric">{litres(day.availableStockLitres)} L</th></tr></tfoot></table></div> : !day ? <p className="empty">Select the dates and click Get to load diesel details.</p> : null}</section>
     {!!day?.unknownLitres && <p className="notice">Shift not specified: {litres(day.unknownLitres)} L (included in daily total).</p>}
+    <section className="panel diesel-vehicle-results"><div className="registered-companies-actions"><button type="button" className="registered-companies-button" disabled={!vehicleRange} onClick={() => setVehicleRangeExpanded(value => !value)}>Vehicle diesel details</button>{vehicleRange && <button type="button" onClick={() => setVehicleRangeExpanded(value => !value)}>{vehicleRangeExpanded ? 'Collapse' : 'Expand'}</button>}</div><div className="form-grid"><label>Vehicle<select value={vehicleId || ''} onChange={e => { setVehicleId(Number(e.target.value)); setVehicleRange(null); }}><Options items={m.machines.map(vehicle => ({ ...vehicle, name: `${vehicle.name} — ${m.companies.find(company => company.id === vehicle.companyId)?.name || ''}` }))} /></select></label><label>From date<input type="date" value={vehicleFromDate} onChange={e => { setVehicleFromDate(e.target.value); setVehicleRange(null); }} /></label><label>To date<input type="date" value={vehicleToDate} onChange={e => { setVehicleToDate(e.target.value); setVehicleRange(null); }} /></label><div className="filter-action"><button type="button" className="primary" disabled={vehicleRangeLoading || !vehicleId} onClick={() => void loadVehicleDiesel()}>{vehicleRangeLoading ? 'Loading...' : 'Get vehicle diesel'}</button></div></div>{vehicleRangeError && <p role="alert" className="notice error">{vehicleRangeError}</p>}{vehicleRange && vehicleRangeExpanded && <div className="table-scroll"><table><thead><tr><th>Date</th><th>Morning</th><th>Evening / Night</th><th>Total</th></tr></thead><tbody>{vehicleRange.days.map(item => <tr key={item.issueDate}><td>{item.issueDate}</td><td className="numeric">{litres(item.morningLitres)} L</td><td className="numeric">{litres(item.nightLitres)} L</td><td className="numeric">{litres(item.totalLitres)} L</td></tr>)}</tbody><tfoot><tr><th>Range total</th><th className="numeric">{litres(vehicleRange.morningLitres)} L</th><th className="numeric">{litres(vehicleRange.nightLitres)} L</th><th className="numeric">{litres(vehicleRange.totalLitres)} L</th></tr></tfoot></table></div>}</section>
     <section className="panel"><h2>Record a diesel delivery</h2><form onSubmit={e => void save(e)}><fieldset disabled={busy || loading}><div className="form-grid"><label>Quantity (litres)<input type="number" min="0.001" step="0.001" required value={delivery} onChange={e => setDelivery(e.target.value)} /></label><label>Supplier<input maxLength={200} value={supplier} onChange={e => setSupplier(e.target.value)} /></label></div><p>Delivery date: {date}</p><button disabled={!recorder} className="primary">Save delivery</button></fieldset></form></section></div>;
 }
 

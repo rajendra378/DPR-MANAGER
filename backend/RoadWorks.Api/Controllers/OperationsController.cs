@@ -103,6 +103,14 @@ public sealed class OperationsController(IOperationsService service) : Controlle
     public async Task<ActionResult<DieselRangeResponse>> DieselRange(DateOnly fromDate, DateOnly toDate, CancellationToken ct)
         => Ok(await service.DieselRange(fromDate, toDate, ct));
 
+    [HttpGet("diesel/vehicle-range")]
+    [EndpointSummary("Read one vehicle's diesel totals for an inclusive date range")]
+    public async Task<ActionResult<DieselVehicleRangeResponse>> DieselVehicleRange(long machineId, DateOnly fromDate, DateOnly toDate, CancellationToken ct)
+    {
+        var result=await service.DieselVehicleRange(machineId,fromDate,toDate,ct);
+        return result is null ? NotFound() : Ok(result);
+    }
+
     [HttpPost("diesel")]
     [EndpointSummary("Record diesel issued to a vehicle in a morning or night shift")]
     public async Task<ActionResult<DieselResponse>> Issue(DieselRequest request,CancellationToken ct)
