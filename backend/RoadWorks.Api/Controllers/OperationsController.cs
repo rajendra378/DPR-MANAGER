@@ -19,6 +19,13 @@ public sealed class OperationsController(IOperationsService service) : Controlle
         var result=await service.CreateMaster(kind,request,ct);
         return Created("/api/masters",result);
     }
+    [HttpPut("masters/companies/{id:long}")]
+    [EndpointSummary("Edit a registered company name or ownership")]
+    public async Task<ActionResult<Lookup>> UpdateCompany(long id, MasterRequest request, CancellationToken ct)
+    {
+        var result=await service.UpdateCompany(id,request,ct);
+        return result is null ? NotFound() : Ok(result);
+    }
     [HttpGet("dpr")]
     [EndpointSummary("Load a project's daily DPR")]
     public async Task<ActionResult<DprResponse>> GetDpr(long projectId, DateOnly date, CancellationToken ct)
