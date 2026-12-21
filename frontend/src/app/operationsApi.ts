@@ -16,5 +16,7 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, signa
     const p = await response.json().catch(() => ({}));
     throw new ApiError(p.detail || (p.errors ? Object.values(p.errors).flat().join(' ') : p.title) || `Request failed (${response.status})`, response.status);
   }
-  return response.json();
+  if (response.status === 204) return undefined as T;
+  const payload = await response.text();
+  return (payload ? JSON.parse(payload) : undefined) as T;
 }
