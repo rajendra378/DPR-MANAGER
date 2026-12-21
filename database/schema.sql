@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS companies (
     company_id BIGSERIAL PRIMARY KEY,
     company_name VARCHAR(200) NOT NULL,
-    company_type VARCHAR(20) NOT NULL CHECK (company_type IN ('OWN', 'EXTERNAL')),
+    company_type VARCHAR(20) NOT NULL CHECK (company_type IN ('OWN', 'EXTERNAL', 'VENDOR')),
     contact_details TEXT,
     active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()

@@ -116,7 +116,7 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
         switch (kind)
         {
             case "companies":
-                Require(r.Type is "OWN" or "EXTERNAL", "Company type must be OWN or EXTERNAL.");
+                Require(r.Type is "OWN" or "EXTERNAL" or "VENDOR", "Company ownership must be Own, Other company, or Vendor.");
                 id = await Id(c, "INSERT INTO companies(company_name,company_type) VALUES($1,$2) RETURNING company_id", ct, r.Name.Trim(), r.Type);
                 break;
             case "machines":

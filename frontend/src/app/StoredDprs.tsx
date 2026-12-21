@@ -69,8 +69,8 @@ function SavedReport({ id, onClose }: { id: number; onClose: () => void }) {
     <dl className="report-metadata"><div><dt>Status</dt><dd>{report.status}</dd></div><div><dt>Prepared by</dt><dd>{detail.preparedByName}</dd></div><div><dt>Last saved</dt><dd>{new Date(detail.updatedAt).toLocaleString()}</dd></div><div><dt>Vehicles</dt><dd>{reportVehicles.size}</dd></div></dl>
     <p><strong>Report remarks:</strong> {report.remarks || 'Not recorded'}</p>
     {['OWN', 'EXTERNAL'].map(type => {
-      const rows = report.rows.filter(r => owner(r.machineId)?.type === type);
-      return <section key={type} className="stored-fleet"><h3>{type === 'OWN' ? 'Our own vehicles' : 'Other companies’ vehicles'}</h3>
+      const rows = report.rows.filter(r => type === 'OWN' ? owner(r.machineId)?.type === 'OWN' : owner(r.machineId)?.type !== 'OWN');
+      return <section key={type} className="stored-fleet"><h3>{type === 'OWN' ? 'Our own vehicles' : 'Other companies’ vehicles / vendors'}</h3>
         {!rows.length ? <p>No entries in this group.</p> : <div className="table-scroll"><table className="saved-work-table"><thead><tr>{['Vehicle / Company', 'Period / Status', 'Locations / Sections', 'Work description', 'S.R', 'C.R', 'Total', 'Working days / Trips', 'Diesel (Morning / Evening / Total)', 'Company allocations', 'People', 'Remarks'].map(h => <th key={h}>{h}</th>)}</tr></thead><tbody>{rows.map((r, i) => {
           const unit = machines.find(m => m.id === r.machineId)?.type === 'KM' ? 'km' : 'hrs';
           const total = r.startingReading === null || r.closingReading === null ? null : r.closingReading - r.startingReading;

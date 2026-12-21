@@ -71,8 +71,9 @@ try {
     $user=Api 'masters/recorders' 'POST' @{name='Test Recorder'}
     $staff=Api 'masters/persons' 'POST' @{name='General Staff';type='OTHER'}
     $vendor=Api 'masters/vendors' 'POST' @{name='Test Vendor'}
+    $vendorCompany=Api 'masters/companies' 'POST' @{name='Vendor Ownership Company';type='VENDOR'}
     $masters=Api 'masters'
-    Assert ($masters.machines.Count -eq 2 -and $masters.users.Count -eq 1 -and ($masters.vendors | Where-Object id -eq $vendor.id).name -eq 'Test Vendor') 'Master setup persists own and external vehicles, recorder and vendor'
+    Assert ($masters.machines.Count -eq 2 -and $masters.users.Count -eq 1 -and ($masters.vendors | Where-Object id -eq $vendor.id).name -eq 'Test Vendor' -and ($masters.companies | Where-Object id -eq $vendorCompany.id).type -eq 'VENDOR') 'Master setup persists own/external/vendor companies, recorder and vendor'
     Reject 'masters/machines' 'POST' @{name='Bad';type='HOURS';companyId=999999} 400 'Invalid vehicle company rejected'
     Reject 'masters/recorders' 'POST' @{name='Test Recorder'} 409 'Duplicate recorder rejected'
     $date='2026-12-20'
