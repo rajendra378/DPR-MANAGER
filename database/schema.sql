@@ -312,7 +312,7 @@ CREATE TABLE IF NOT EXISTS vehicle_records (
     hire_contract_id BIGINT REFERENCES hire_contracts(contract_id) ON DELETE SET NULL,
     start_date DATE NOT NULL,
     end_date DATE,
-    starting_meter NUMERIC(14,3) NOT NULL CHECK (starting_meter >= 0),
+    starting_meter NUMERIC(14,3) CHECK (starting_meter >= 0),
     ending_meter NUMERIC(14,3) CHECK (ending_meter >= 0),
     rental_amount NUMERIC(14,2) CHECK (rental_amount >= 0),
     diesel_quantity NUMERIC(14,3) CHECK (diesel_quantity >= 0),

@@ -167,22 +167,15 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
             ActiveRentedVehicles => new[]
             {
                 new ReportColumn("vehicle", "Vehicle"),
-                new ReportColumn("rentalVendor", "Rental vendor"),
                 new ReportColumn("startDate", "Start date"),
-                new ReportColumn("startingMeter", "Starting meter"),
                 new ReportColumn("rentalAmount", "Rental amount"),
-                new ReportColumn("dieselQuantity", "Diesel quantity"),
-                new ReportColumn("totalOperatingCost", "Operating cost")
+                new ReportColumn("notes", "Notes")
             },
             RentalUsage => new[]
             {
                 new ReportColumn("vehicle", "Vehicle"),
-                new ReportColumn("rentalVendor", "Rental vendor"),
                 new ReportColumn("recordCount", "Records"),
-                new ReportColumn("meterUsage", "Meter usage"),
-                new ReportColumn("dieselQuantity", "Diesel quantity"),
-                new ReportColumn("contractRentalCost", "Rental cost"),
-                new ReportColumn("totalOperatingCost", "Operating cost")
+                new ReportColumn("rentalAmount", "Rental amount")
             },
             MaintenanceHistory => new[]
             {
@@ -348,19 +341,13 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
     {
         var records = await ReadVehicleRecords(connection, transaction, null, null, machineId, "RENTAL_USAGE", true, ct);
         return records.Select(record =>
-        {
-            var derived = VehicleRecordCalculator.Calculate(record);
-            return new Dictionary<string, object?>(StringComparer.Ordinal)
+            new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 ["vehicle"] = record.MachineName,
-                ["rentalVendor"] = record.RentalVendor ?? "Not specified",
-                ["startDate"] = record.StartDate,
-                ["startingMeter"] = record.StartingMeter,
+                ["startDate"] = record.RegisteredStartDate,
                 ["rentalAmount"] = record.RentalAmount,
-                ["dieselQuantity"] = record.DieselQuantity,
-                ["totalOperatingCost"] = derived.TotalOperatingCost
-            };
-        }).ToList();
+                ["notes"] = record.Notes ?? "Not specified"
+            }).ToList();
     }
 
     private static async Task<List<Dictionary<string, object?>>> RentalUsageRows(NpgsqlConnection connection, NpgsqlTransaction transaction, DateOnly fromDate, DateOnly toDate, long? machineId, CancellationToken ct)
@@ -368,21 +355,13 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
         var records = await ReadVehicleRecords(connection, transaction, fromDate, toDate, machineId, "RENTAL_USAGE", null, ct);
         return records.GroupBy(record => new { record.MachineId, record.MachineName })
             .Select(group =>
-            {
-                var derived = group.Select(VehicleRecordCalculator.Calculate).ToArray();
-                var vendors = group.Select(record => record.RentalVendor).Where(vendor => !string.IsNullOrWhiteSpace(vendor)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-                return new Dictionary<string, object?>(StringComparer.Ordinal)
+                new Dictionary<string, object?>(StringComparer.Ordinal)
                 {
                     ["vehicle"] = group.Key.MachineName,
-                    ["rentalVendor"] = vendors.Length switch { 0 => "Not specified", 1 => vendors[0], _ => "Multiple" },
                     ["recordCount"] = group.Count(),
-                    ["meterUsage"] = derived.Sum(value => value.MeterUsage ?? 0),
-                    ["dieselQuantity"] = group.Sum(record => record.DieselQuantity ?? 0),
-                    ["contractRentalCost"] = derived.Sum(value => value.ContractRentalCost ?? 0),
-                    ["totalOperatingCost"] = derived.Sum(value => value.TotalOperatingCost ?? 0)
-                };
-            })
-            .OrderByDescending(row => DecimalValue(row, "totalOperatingCost"))
+                    ["rentalAmount"] = group.Sum(record => record.RentalAmount ?? 0)
+                })
+            .OrderByDescending(row => DecimalValue(row, "rentalAmount"))
             .ToList();
     }
 
@@ -391,7 +370,7 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
         var records = await ReadVehicleRecords(connection, transaction, fromDate, toDate, machineId, "MAINTENANCE", null, ct);
         return records.Select(record => new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            ["startDate"] = record.StartDate,
+            ["startDate"] = record.RecordDate,
             ["vehicle"] = record.MachineName,
             ["maintenanceType"] = record.MaintenanceType ?? "Not specified",
             ["issueDescription"] = record.IssueDescription ?? "Not specified",
@@ -406,15 +385,12 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
     private static async Task<List<VehicleRecordData>> ReadVehicleRecords(NpgsqlConnection connection, NpgsqlTransaction transaction, DateOnly? fromDate, DateOnly? toDate, long? machineId, string recordType, bool? activeRental, CancellationToken ct)
     {
         const string sql = """
-            SELECT vr.vehicle_record_id,vr.record_type,vr.machine_id,m.machine_name_or_number,m.measurement_type,
-                   vr.hire_contract_id,v.vendor_name,vr.start_date,vr.end_date,vr.starting_meter,vr.ending_meter,
-                   vr.rental_amount,vr.diesel_quantity,vr.diesel_rate,vr.diesel_cost,vr.maintenance_type,
-                   vr.issue_description,vr.work_performed,vr.parts_cost,vr.labour_cost,vr.workshop,vr.next_service_date,
-                   vr.notes,vr.created_at,vr.updated_at,h.billing_basis,h.monthly_rent,h.divisor_rule,h.hourly_rate,h.km_rate
+            SELECT vr.vehicle_record_id,vr.record_type,vr.machine_id,m.machine_name_or_number,
+                   vr.start_date,m.start_date,vr.end_date,vr.rental_amount,vr.maintenance_type,
+                   vr.issue_description,vr.work_performed,vr.parts_cost,vr.labour_cost,vr.workshop,
+                   vr.notes,vr.created_at,vr.updated_at
             FROM vehicle_records vr
             JOIN machines m ON m.machine_id=vr.machine_id
-            LEFT JOIN hire_contracts h ON h.contract_id=vr.hire_contract_id
-            LEFT JOIN vendors v ON v.vendor_id=h.vendor_id
             WHERE ($1::date IS NULL OR vr.start_date >= $1)
               AND ($2::date IS NULL OR vr.start_date <= $2)
               AND ($3::bigint IS NULL OR vr.machine_id=$3)
@@ -430,15 +406,7 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
     }
 
     private static VehicleRecordData ReadVehicleRecordData(NpgsqlDataReader reader)
-        => new(reader.GetInt64(0), reader.GetString(1), reader.GetInt64(2), reader.GetString(3), reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetInt64(5),
-            reader.IsDBNull(6) ? null : reader.GetString(6), reader.GetFieldValue<DateOnly>(7), reader.IsDBNull(8) ? null : reader.GetFieldValue<DateOnly>(8),
-            reader.GetFieldValue<decimal>(9), reader.IsDBNull(10) ? null : reader.GetFieldValue<decimal>(10), reader.IsDBNull(11) ? null : reader.GetFieldValue<decimal>(11),
-            reader.IsDBNull(12) ? null : reader.GetFieldValue<decimal>(12), reader.IsDBNull(13) ? null : reader.GetFieldValue<decimal>(13), reader.IsDBNull(14) ? null : reader.GetFieldValue<decimal>(14),
-            reader.IsDBNull(15) ? null : reader.GetString(15), reader.IsDBNull(16) ? null : reader.GetString(16), reader.IsDBNull(17) ? null : reader.GetString(17),
-            reader.IsDBNull(18) ? null : reader.GetFieldValue<decimal>(18), reader.IsDBNull(19) ? null : reader.GetFieldValue<decimal>(19), reader.IsDBNull(20) ? null : reader.GetString(20),
-            reader.IsDBNull(21) ? null : reader.GetFieldValue<DateOnly>(21), reader.IsDBNull(22) ? null : reader.GetString(22), reader.GetFieldValue<DateTimeOffset>(23), reader.GetFieldValue<DateTimeOffset>(24),
-            reader.IsDBNull(25) ? null : reader.GetString(25), reader.IsDBNull(26) ? null : reader.GetFieldValue<decimal>(26), reader.IsDBNull(27) ? null : reader.GetString(27),
-            reader.IsDBNull(28) ? null : reader.GetFieldValue<decimal>(28), reader.IsDBNull(29) ? null : reader.GetFieldValue<decimal>(29));
+        => new(reader.GetInt64(0), reader.GetString(1), reader.GetInt64(2), reader.GetString(3), reader.GetFieldValue<DateOnly>(4), reader.IsDBNull(5) ? null : reader.GetFieldValue<DateOnly>(5), reader.IsDBNull(6) ? null : reader.GetFieldValue<DateOnly>(6), reader.IsDBNull(7) ? null : reader.GetFieldValue<decimal>(7), reader.IsDBNull(8) ? null : reader.GetString(8), reader.IsDBNull(9) ? null : reader.GetString(9), reader.IsDBNull(10) ? null : reader.GetString(10), reader.IsDBNull(11) ? null : reader.GetFieldValue<decimal>(11), reader.IsDBNull(12) ? null : reader.GetFieldValue<decimal>(12), reader.IsDBNull(13) ? null : reader.GetString(13), reader.IsDBNull(14) ? null : reader.GetString(14), reader.GetFieldValue<DateTimeOffset>(15), reader.GetFieldValue<DateTimeOffset>(16));
 
     private static Task<List<Dictionary<string, object?>>> WorkRows(
         NpgsqlConnection connection,
@@ -547,7 +515,7 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
             ExpenseSummary => $"{rows.Count} category/project group(s), total expense {Number(rows.Sum(row => DecimalValue(row, "totalAmount")))}.",
             MaintenanceCost => $"{rows.Count} vehicle/maintenance group(s), total maintenance cost {Number(rows.Sum(row => DecimalValue(row, "totalCost")))}.",
             ActiveRentedVehicles => $"{rows.Count} active rented vehicle record(s).",
-            RentalUsage => $"{rows.Count} vehicle(s), {Number(rows.Sum(row => DecimalValue(row, "meterUsage")))} meter usage and total operating cost {Number(rows.Sum(row => DecimalValue(row, "totalOperatingCost")))}.",
+            RentalUsage => $"{rows.Count} vehicle(s), total rental amount {Number(rows.Sum(row => DecimalValue(row, "rentalAmount")))}.",
             MaintenanceHistory => $"{rows.Count} maintenance record(s), total maintenance cost {Number(rows.Sum(row => DecimalValue(row, "totalCost")))}.",
             _ => "Report generated."
         };

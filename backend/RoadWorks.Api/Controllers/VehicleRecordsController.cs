@@ -21,11 +21,6 @@ public sealed class VehicleRecordsController(IVehicleRecordsService service) : C
     public async Task<ActionResult<VehicleRecordListResponse>> List(long? machineId, string? recordType, DateOnly? fromDate, DateOnly? toDate, bool? activeRental, CancellationToken ct)
         => Ok(await service.List(machineId, recordType, fromDate, toDate, activeRental, ct));
 
-    [HttpGet("contracts")]
-    [EndpointSummary("List existing hire contracts for a vehicle")]
-    public async Task<ActionResult<IReadOnlyList<VehicleContractLookup>>> Contracts(long? machineId, CancellationToken ct)
-        => Ok(await service.Contracts(machineId, ct));
-
     [HttpGet("{id:long}")]
     [EndpointSummary("Read one vehicle maintenance or rental-usage record")]
     public async Task<ActionResult<VehicleRecordResponse>> Get(long id, CancellationToken ct)
