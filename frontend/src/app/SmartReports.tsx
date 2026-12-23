@@ -1,0 +1,73 @@
+import { useState } from 'react';
+import type { FormEvent } from 'react';
+import { api, today } from './operationsApi';
+
+type ReportColumn = { key: string; label: string };
+type ReportResponse = {
+  reportType: string;
+  title: string;
+  summary: string;
+  columns: ReportColumn[];
+  rows: Array<Record<string, unknown>>;
+  fromDate: string;
+  toDate: string;
+};
+
+const monthStart = () => {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-01`;
+};
+
+function displayValue(value: unknown, key: string) {
+  if (value === null || value === undefined || value === '') return '—';
+  if (typeof value === 'number') {
+    const formatted = value.toLocaleString(undefined, { maximumFractionDigits: 3 });
+    return key === 'estimatedCost' ? `₹${formatted}` : formatted;
+  }
+  return String(value);
+}
+
+export function SmartReports() {
+  const [prompt, setPrompt] = useState('');
+  const [fromDate, setFromDate] = useState(monthStart);
+  const [toDate, setToDate] = useState(today);
+  const [dieselRate, setDieselRate] = useState('');
+  const [report, setReport] = useState<ReportResponse | null>(null);
+  const [loading, setLoading] = useState(false), [error, setError] = useState('');
+
+  async function generate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setLoading(true); setError(''); setReport(null);
+    try {
+      const rate = dieselRate.trim() ? Number(dieselRate) : null;
+      if (rate !== null && !Number.isFinite(rate)) throw new Error('Diesel rate must be a valid number.');
+      setReport(await api<ReportResponse>('reports/generate', 'POST', { prompt: prompt.trim(), fromDate, toDate, dieselRate: rate }));
+    } catch (e) { setError((e as Error).message); } finally { setLoading(false); }
+  }
+
+  const examples = [
+    ['Diesel by vehicle', 'Show diesel consumed by each vehicle'],
+    ['Work summary', 'Show working hours and trips by vehicle'],
+    ['Project summary', 'Give me a project DPR summary']
+  ];
+
+  return <>
+    <section className="panel smart-reports-panel">
+      <div className="section-heading"><div><h2>Ask for a report</h2><p>Use one of the approved report questions. Results are read-only and calculated from saved records.</p></div></div>
+      <form onSubmit={generate}>
+        <label>Question<textarea required maxLength={500} value={prompt} onChange={e => setPrompt(e.target.value)} placeholder="Show diesel consumed by each vehicle this month" /></label>
+        <div className="smart-report-examples"><span>Examples:</span>{examples.map(([label, value]) => <button key={label} type="button" onClick={() => setPrompt(value)}>{label}</button>)}</div>
+        <div className="form-grid smart-report-filters">
+          <label>From date<input type="date" required value={fromDate} onChange={e => setFromDate(e.target.value)} /></label>
+          <label>To date<input type="date" required value={toDate} onChange={e => setToDate(e.target.value)} /></label>
+          <label>Diesel rate (₹/litre, optional)<input type="number" min="0" step="0.01" value={dieselRate} onChange={e => setDieselRate(e.target.value)} placeholder="92" /></label>
+          <div className="filter-action"><button className="primary" disabled={loading}>{loading ? 'Generating...' : 'Generate report'}</button></div>
+        </div>
+      </form>
+      {error && <p className="notice error" role="alert">{error}</p>}
+    </section>
+    {report && <section className="panel smart-report-result" aria-live="polite">
+      <div className="section-heading"><div><h2>{report.title}</h2><p>{report.summary}</p><small>{report.fromDate} to {report.toDate}</small></div><button type="button" onClick={() => window.print()}>Print / Save PDF</button></div>
+      {report.rows.length ? <div className="table-scroll"><table><thead><tr>{report.columns.map(column => <th key={column.key}>{column.label}</th>)}</tr></thead><tbody>{report.rows.map((row, index) => <tr key={index}>{report.columns.map(column => <td key={column.key}>{displayValue(row[column.key], column.key)}</td>)}</tr>)}</tbody></table></div> : <p className="empty">No records found for this report and date range.</p>}
+    </section>}
+  </>;
+}

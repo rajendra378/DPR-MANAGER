@@ -1,5 +1,52 @@
 @baseUrl = http://localhost:5000
 
+### Generate a safe diesel-by-vehicle report
+POST {{baseUrl}}/api/reports/generate
+Content-Type: application/json
+
+{
+  "prompt":"Show diesel consumed by each vehicle",
+  "fromDate":"2026-12-01",
+  "toDate":"2026-12-23"
+}
+
+### Generate a diesel-cost report
+POST {{baseUrl}}/api/reports/generate
+Content-Type: application/json
+
+{
+  "prompt":"Show diesel cost by vehicle",
+  "fromDate":"2026-12-01",
+  "toDate":"2026-12-23",
+  "dieselRate":92
+}
+
+### Generate a working report
+POST {{baseUrl}}/api/reports/generate
+Content-Type: application/json
+
+{
+  "prompt":"Show working hours and trips by vehicle",
+  "fromDate":"2026-12-01",
+  "toDate":"2026-12-23"
+}
+
+### Generate a project summary
+POST {{baseUrl}}/api/reports/generate
+Content-Type: application/json
+
+{
+  "prompt":"Give me a project DPR summary",
+  "fromDate":"2026-12-01",
+  "toDate":"2026-12-23"
+}
+
+### Unsupported prompt returns 400 with supported examples
+POST {{baseUrl}}/api/reports/generate
+Content-Type: application/json
+
+{"prompt":"Show me something else"}
+
 ### Browse all stored DPRs, newest first (25 per page by default)
 GET {{baseUrl}}/api/dpr/records
 
