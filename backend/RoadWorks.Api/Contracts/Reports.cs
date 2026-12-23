@@ -19,7 +19,8 @@ public sealed record ReportRequest(
     DateOnly? ToDate = null,
     long? MachineId = null,
     long? ProjectId = null,
-    decimal? DieselRate = null);
+    decimal? DieselRate = null,
+    string? Category = null);
 
 /// <summary>Describes one column in an approved report result.</summary>
 public sealed record ReportColumn(string Key, string Label);

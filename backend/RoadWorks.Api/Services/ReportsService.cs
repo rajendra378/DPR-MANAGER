@@ -29,6 +29,7 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
         Require(toDate >= fromDate, "To date cannot be before From date.");
         Require(toDate.DayNumber - fromDate.DayNumber <= 366, "Date range cannot exceed 367 days.");
         Require(request.DieselRate is null or >= 0, "Diesel rate must be null or non-negative.");
+        Require(request.Category is null || request.Category.Length <= 100, "Category must be at most 100 characters.");
 
         await using var connection = await source.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
@@ -53,8 +54,8 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
             WorkByVehicle => await WorkRows(connection, transaction, fromDate, toDate, request.MachineId, ct),
             ProjectSummary => await ProjectRows(connection, transaction, fromDate, toDate, request.ProjectId, ct),
             DieselEfficiency => await DieselEfficiencyRows(connection, transaction, fromDate, toDate, request.MachineId, ct),
+            ExpenseSummary => await ExpenseRows(connection, transaction, fromDate, toDate, request.ProjectId, request.Category, ct),
             LabourCost => throw new ArgumentException("Labour cost reports are not available because the current data model has no worker salary or labour-cost data."),
-            ExpenseSummary => throw new ArgumentException("Expense reports are not available because the current data model has no expense amount or category data."),
             Maintenance => throw new ArgumentException("Maintenance reports are not available because the current data model has no maintenance amount and date data."),
             _ => throw new InvalidOperationException("The report planner returned an unsupported report type.")
         };
@@ -133,6 +134,13 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
                 new ReportColumn("workingQuantity", "Working quantity"),
                 new ReportColumn("totalLitres", "Total litres"),
                 new ReportColumn("efficiency", "Unit per litre")
+            },
+            ExpenseSummary => new[]
+            {
+                new ReportColumn("category", "Category"),
+                new ReportColumn("project", "Project"),
+                new ReportColumn("totalAmount", "Total expense"),
+                new ReportColumn("expenseCount", "Expenses")
             },
             _ => Array.Empty<ReportColumn>()
         };
@@ -221,6 +229,42 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
             .Where(row => DecimalValue(row, "totalLitres") > 0)
             .OrderByDescending(row => row["efficiency"] is null ? -1m : DecimalValue(row, "efficiency"))
             .ThenBy(row => row["vehicle"]?.ToString())
+            .ToList();
+    }
+
+    private static async Task<List<Dictionary<string, object?>>> ExpenseRows(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        DateOnly fromDate,
+        DateOnly toDate,
+        long? projectId,
+        string? category,
+        CancellationToken ct)
+    {
+        const string sql = """
+            SELECT e.category,
+                   COALESCE(p.project_name,'General') project,
+                   e.amount
+            FROM expenses e
+            LEFT JOIN projects p ON p.project_id=e.project_id
+            WHERE e.expense_date BETWEEN $1 AND $2
+              AND ($3::bigint IS NULL OR e.project_id=$3)
+              AND ($4::text IS NULL OR e.category=$4)
+            ORDER BY e.expense_date,e.expense_id
+            """;
+        var rawRows = await ReadRows(connection, transaction, sql, new[] { "category", "project", "amount" }, ct, fromDate, toDate, projectId, category);
+        return rawRows
+            .GroupBy(row => new { Category = row["category"]?.ToString() ?? "Uncategorized", Project = row["project"]?.ToString() ?? "General" })
+            .Select(group => new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["category"] = group.Key.Category,
+                ["project"] = group.Key.Project,
+                ["totalAmount"] = group.Sum(row => DecimalValue(row, "amount")),
+                ["expenseCount"] = group.Count()
+            })
+            .OrderByDescending(row => DecimalValue(row, "totalAmount"))
+            .ThenBy(row => row["category"]?.ToString())
+            .ThenBy(row => row["project"]?.ToString())
             .ToList();
     }
 
@@ -328,6 +372,7 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
             WorkByVehicle => $"{rows.Count} vehicle(s), {Number(rows.Sum(row => DecimalValue(row, "totalWorkingQuantity")))} total working quantity, {Number(rows.Sum(row => DecimalValue(row, "workingDays")))} working days and {Number(rows.Sum(row => DecimalValue(row, "trips")))} trips.",
             ProjectSummary => $"{rows.Count} project(s), {Number(rows.Sum(row => DecimalValue(row, "dprCount")))} DPRs, {Number(rows.Sum(row => DecimalValue(row, "vehicleCount")))} vehicle entries, {Number(rows.Sum(row => DecimalValue(row, "workingDays")))} working days and {Number(rows.Sum(row => DecimalValue(row, "trips")))} trips.",
             DieselEfficiency => $"{rows.Count} vehicle(s), {Number(rows.Sum(row => DecimalValue(row, "workingQuantity")))} working quantity and {Number(rows.Sum(row => DecimalValue(row, "totalLitres")))} litres. Efficiency is calculated as the vehicle unit per litre where both values are available.",
+            ExpenseSummary => $"{rows.Count} category/project group(s), total expense {Number(rows.Sum(row => DecimalValue(row, "totalAmount")))}.",
             _ => "Report generated."
         };
     }

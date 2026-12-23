@@ -63,6 +63,24 @@ Content-Type: application/json
 
 {"prompt":"Show me something else"}
 
+### Create an expense
+POST {{baseUrl}}/api/expenses
+Content-Type: application/json
+
+{"expenseDate":"2026-12-23","projectId":1,"category":"Materials","description":"Road aggregate","amount":1250.50,"vendorOrPayee":"Example supplier","paymentMethod":"UPI","receiptReference":"INV-1001","notes":"Phase 3 fixture"}
+
+### List expenses with filters
+GET {{baseUrl}}/api/expenses?fromDate=2026-12-01&toDate=2026-12-23&projectId=1&category=Materials
+
+### Read one expense (use an id from the create response)
+GET {{baseUrl}}/api/expenses/1
+
+### Update one expense
+PUT {{baseUrl}}/api/expenses/1
+Content-Type: application/json
+
+{"expenseDate":"2026-12-23","projectId":1,"category":"Materials","description":"Road aggregate updated","amount":1300.50}
+
 ### Browse all stored DPRs, newest first (25 per page by default)
 GET {{baseUrl}}/api/dpr/records
 

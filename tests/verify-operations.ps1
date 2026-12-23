@@ -82,6 +82,24 @@ try {
     Assert (($registeredStaff | Where-Object id -eq $staff.id).startDate -eq '2026-01-15') 'Staff starting date is persisted and returned'
     $editedStaff=Api "masters/persons/$($staff.id)" 'PUT' @{name='General Staff';type='OTHER';startDate='2026-02-01'}
     Assert ($editedStaff.startDate -eq '2026-02-01' -and ((Api 'masters/persons') | Where-Object id -eq $staff.id).startDate -eq '2026-02-01') 'Staff starting date can be edited'
+    $expense=Api 'expenses' 'POST' @{expenseDate='2026-12-22';projectId=$project.id;category='Materials';description='Road aggregate';amount=1250.50;vendorOrPayee='Test supplier';paymentMethod='UPI';receiptReference='INV-1001';notes='Expense fixture'}
+    Assert ($expense.category -eq 'Materials' -and $expense.amount -eq 1250.50 -and $expense.projectName -eq 'Test road') 'Expense create persists fields and project label'
+    $filteredExpenses=Api "expenses?fromDate=2026-12-01&toDate=2026-12-23&projectId=$($project.id)&category=Materials"
+    Assert ($filteredExpenses.items.Count -eq 1 -and $filteredExpenses.totalAmount -eq 1250.50) 'Expense filters and total are correct'
+    $editedExpense=Api "expenses/$($expense.id)" 'PUT' @{expenseDate='2026-12-22';projectId=$project.id;category='Materials';description='Road aggregate updated';amount=1300.50}
+    $loadedExpense=Api "expenses/$($expense.id)"
+    Assert ($editedExpense.description -eq 'Road aggregate updated' -and $loadedExpense.amount -eq 1300.50) 'Expense update and read are correct'
+    Reject 'expenses' 'POST' @{expenseDate='2026-12-22';category='Materials';description='Invalid';amount=0} 400 'Expense rejects non-positive amount'
+    Reject 'expenses' 'POST' @{expenseDate='2026-12-22';category='Materials';description='';amount=1} 400 'Expense rejects empty description'
+    Reject 'expenses' 'POST' @{expenseDate='2026-12-22';projectId=999999;category='Materials';description='Invalid project';amount=1} 400 'Expense rejects invalid project'
+    $emptyExpenses=Api 'expenses?fromDate=2000-01-01&toDate=2000-01-31'
+    Assert ($emptyExpenses.items.Count -eq 0 -and $emptyExpenses.totalAmount -eq 0) 'Expense list returns an empty result and zero total'
+    $expenseReport=Api 'reports/generate' 'POST' @{prompt='Give me project expense summary';fromDate='2026-12-01';toDate='2026-12-23';projectId=$project.id}
+    Assert ($expenseReport.reportType -eq 'EXPENSE_SUMMARY' -and $expenseReport.rows.Count -eq 1 -and $expenseReport.rows[0].totalAmount -eq 1300.50) 'Expense AI report returns grouped total'
+    $allExpenseReport=Api 'reports/generate' 'POST' @{prompt='Show all expenses this month';fromDate='2026-12-01';toDate='2026-12-23'}
+    Assert ($allExpenseReport.reportType -eq 'EXPENSE_SUMMARY' -and $allExpenseReport.rows.Count -ge 1) 'Expense AI report supports all-expenses prompts'
+    $categoryReport=Api 'reports/generate' 'POST' @{prompt='Show expenses by category';fromDate='2026-12-01';toDate='2026-12-23';category='Materials'}
+    Assert ($categoryReport.reportType -eq 'EXPENSE_SUMMARY' -and $categoryReport.rows.Count -eq 1) 'Expense AI report supports category filtering'
     $vendor=Api 'masters/vendors' 'POST' @{name='Test Vendor'}
     $vendorCompany=Api 'masters/companies' 'POST' @{name='Vendor Ownership Company';type='VENDOR'}
     $masters=Api 'masters'
@@ -287,7 +305,8 @@ try {
     $efficiencyReport=Api 'reports/generate' 'POST' @{prompt='Show diesel efficiency by vehicle';fromDate='2026-12-23';toDate='2026-12-23'}
     Assert ($efficiencyReport.reportType -eq 'DIESEL_EFFICIENCY' -and $efficiencyReport.rows.Count -eq 1 -and $efficiencyReport.rows[0].totalLitres -eq 5 -and $efficiencyReport.rows[0].workingQuantity -eq 5 -and $efficiencyReport.rows[0].efficiency -eq 1) 'AI report calculates diesel efficiency from existing work and fuel readings'
     Reject 'reports/generate' 'POST' @{prompt='Show worker salary summary';fromDate='2026-12-01';toDate='2026-12-23'} 400 'AI report explains unavailable labour data'
-    Reject 'reports/generate' 'POST' @{prompt='Show project expenses';fromDate='2026-12-01';toDate='2026-12-23'} 400 'AI report explains unavailable expense data'
+    $expenseSummary=Api 'reports/generate' 'POST' @{prompt='Show project expenses';fromDate='2026-12-01';toDate='2026-12-23'}
+    Assert ($expenseSummary.reportType -eq 'EXPENSE_SUMMARY' -and $expenseSummary.rows.Count -eq 1) 'AI report summarizes expenses from the expense register'
     Reject 'reports/generate' 'POST' @{prompt='Show vehicle maintenance expenses';fromDate='2026-12-01';toDate='2026-12-23'} 400 'AI report explains unavailable maintenance data'
     $fuelRow.dieselMorningLitres=4;$fuelRow.dieselNightLitres=1
     Api 'dpr' 'PUT' $fuelReport | Out-Null
