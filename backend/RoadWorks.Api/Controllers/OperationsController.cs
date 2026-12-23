@@ -28,7 +28,8 @@ public sealed class OperationsController(IOperationsService service) : Controlle
     public async Task<ActionResult<IReadOnlyList<Lookup>>> Machines(CancellationToken ct)
         => Ok(await service.ActiveMachines(ct));
     [HttpGet("masters/persons")]
-    public async Task<ActionResult<IReadOnlyList<Lookup>>> Persons(CancellationToken ct)=>Ok(await service.ActivePersons(ct));
+    [EndpointSummary("Load currently active registered staff with optional identity details")]
+    public async Task<ActionResult<IReadOnlyList<PersonLookup>>> Persons(CancellationToken ct)=>Ok(await service.ActivePersons(ct));
     [HttpGet("masters/projects")]
     public async Task<ActionResult<IReadOnlyList<Lookup>>> Projects(CancellationToken ct)=>Ok(await service.ActiveProjects(ct));
     [HttpGet("masters/locations")]
@@ -63,6 +64,24 @@ public sealed class OperationsController(IOperationsService service) : Controlle
         => await service.DeactivateMachine(id,ct) ? NoContent() : NotFound();
     [HttpDelete("masters/persons/{id:long}")]
     public async Task<ActionResult> DeletePerson(long id,CancellationToken ct)=>await service.DeactivatePerson(id,ct)?NoContent():NotFound();
+    [HttpPut("masters/persons/{id:long}/documents/{documentType}")]
+    [RequestSizeLimit(10_500_000)]
+    [EndpointSummary("Upload or replace an optional staff Aadhaar, bank or PAN image")]
+    public async Task<ActionResult<PersonDocumentResponse>> SavePersonDocument(long id, string documentType, IFormFile image, CancellationToken ct)
+    {
+        if (image is null || image.Length == 0) return BadRequest(new { detail = "Select an image file." });
+        await using var stream = image.OpenReadStream();
+        await using var memory = new MemoryStream();
+        await stream.CopyToAsync(memory, ct);
+        return Ok(await service.SavePersonDocument(id, documentType, image.FileName, image.ContentType, memory.ToArray(), ct));
+    }
+    [HttpGet("masters/persons/{id:long}/documents/{documentType}")]
+    [EndpointSummary("Download a staff Aadhaar, bank or PAN image")]
+    public async Task<IActionResult> GetPersonDocument(long id, string documentType, CancellationToken ct)
+    {
+        var image = await service.GetPersonDocument(id, documentType, ct);
+        return image is null ? NotFound() : File(image.Value.Data, image.Value.ContentType, image.Value.FileName);
+    }
     [HttpDelete("masters/projects/{id:long}")]
     public async Task<ActionResult> DeleteProject(long id,CancellationToken ct)=>await service.DeactivateProject(id,ct)?NoContent():NotFound();
     [HttpDelete("masters/locations/{id:long}")]

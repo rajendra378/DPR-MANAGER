@@ -64,7 +64,7 @@ API: `GET /api/dpr/records?date=YYYY-MM-DD&projectId=1&page=1&pageSize=25` (all 
 
 Vehicle history API: `GET /api/dpr/vehicle-history?machineId=1&fromDate=YYYY-MM-DD&toDate=YYYY-MM-DD&shift=MORNING` (`shift` is optional; omit it for both shifts).
 
-- **Setup:** register companies (Own/External), vehicles and owners, projects, locations, and recorders. Engineers/supervisors are optional. Recorders have login disabled; authentication remains unfinished.
+- **Setup:** register companies (Own/External), vehicles and owners, projects, locations, staff, and recorders. Staff roles are free text. Aadhaar number/image, bank account/IFSC/image, and PAN number/image are optional staff details. Engineers/supervisors are optional. Recorders have login disabled; authentication remains unfinished.
 - **Daily DPR:** own/external tables have the same fields. Choose **Whole day** for combined readings, or Morning/Night when separate readings are known. Never mix whole-day and shift entries for a vehicle/date. Only drafts can be edited.
 - **Daily DPR images:** before the report remarks, choose one or more JPEG, PNG, WEBP or GIF images (up to 10 MB each). Images upload when the DPR is saved, remain attached to that report, and can be opened from its Records view.
 - **Vehicle diesel in Daily DPR:** every vehicle row has **Morning (L)**, **Evening/Night (L)** and a calculated **Total**. The total is stored as morning + evening/night, saved with the DPR vehicle, and synchronized into the diesel register as DPR-linked issues. Editing a draft replaces its linked fuel entries; clearing both fields removes them. The API checks available diesel stock before saving.
@@ -93,8 +93,10 @@ Back up first. Apply only missing migrations in order with `psql -v ON_ERROR_STO
 8. [008: master starting dates](database/migrations/008_master_start_dates.sql)
 9. [009: master register controls](database/migrations/009_master_register_controls.sql)
 10. [010: daily DPR images](database/migrations/010_daily_dpr_images.sql)
+11. [011: staff identity and bank documents](database/migrations/011_staff_identity_documents.sql)
+12. [012: staff starting date](database/migrations/012_staff_start_date.sql)
 
-Use [schema.sql](database/schema.sql) only for an empty database; do not rerun migrations. Migration 001 assigns existing vehicles to an Own company; review ownership. Migration 003 preserves meter readings and backfills location lists, including recognized LHS/RHS/BOTH values. Migration 004 leaves old fuel records as manual and does not guess DPR fuel. Migration 005 leaves existing location IDs intact and enables free-text DPR locations. Migration 010 creates the attachment table; existing DPRs start with no images. Original remarks remain intact; company allocations are not guessed from free text.
+Use [schema.sql](database/schema.sql) only for an empty database; do not rerun migrations. Migration 001 assigns existing vehicles to an Own company; review ownership. Migration 003 preserves meter readings and backfills location lists, including recognized LHS/RHS/BOTH values. Migration 004 leaves old fuel records as manual and does not guess DPR fuel. Migration 005 leaves existing location IDs intact and enables free-text DPR locations. Migration 010 creates the attachment table; existing DPRs start with no images. Migration 011 makes staff roles free text and adds optional Aadhaar, bank-account/IFSC and PAN fields with one replaceable image per document type. Migration 012 adds the optional staff starting date displayed in the Registered staff table. Original remarks remain intact; company allocations are not guessed from free text.
 
 API work rows now contain `locations` and `allocations` arrays plus `workStatus`. The legacy scalar `locationId`/`endLocationId` request remains accepted when `locations` is omitted. Use `DAILY` for combined readings; nested location/allocation shifts are MORNING, NIGHT or null. New diesel issues accept null shift when the source does not specify it.
 

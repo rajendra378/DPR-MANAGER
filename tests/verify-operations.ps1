@@ -69,7 +69,11 @@ try {
     $namedLocation=Api 'masters/locations' 'POST' @{name='36 BA';projectId=$project.id}
     Assert ($namedLocation.name -eq '36 BA') 'Named work locations are supported'
     $user=Api 'masters/recorders' 'POST' @{name='Test Recorder'}
-    $staff=Api 'masters/persons' 'POST' @{name='General Staff';type='OTHER'}
+    $staff=Api 'masters/persons' 'POST' @{name='General Staff';type='OTHER';startDate='2026-01-15'}
+    $registeredStaff=Api 'masters/persons'
+    Assert (($registeredStaff | Where-Object id -eq $staff.id).startDate -eq '2026-01-15') 'Staff starting date is persisted and returned'
+    $editedStaff=Api "masters/persons/$($staff.id)" 'PUT' @{name='General Staff';type='OTHER';startDate='2026-02-01'}
+    Assert ($editedStaff.startDate -eq '2026-02-01' -and ((Api 'masters/persons') | Where-Object id -eq $staff.id).startDate -eq '2026-02-01') 'Staff starting date can be edited'
     $vendor=Api 'masters/vendors' 'POST' @{name='Test Vendor'}
     $vendorCompany=Api 'masters/companies' 'POST' @{name='Vendor Ownership Company';type='VENDOR'}
     $masters=Api 'masters'

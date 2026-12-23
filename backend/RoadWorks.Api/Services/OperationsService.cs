@@ -10,7 +10,7 @@ public interface IOperationsService
     Task<Lookup> CreateMaster(string kind, MasterRequest request, CancellationToken ct);
     Task<IReadOnlyList<Lookup>> ActiveCompanies(CancellationToken ct);
     Task<IReadOnlyList<Lookup>> ActiveMachines(CancellationToken ct);
-    Task<IReadOnlyList<Lookup>> ActivePersons(CancellationToken ct);
+    Task<IReadOnlyList<PersonLookup>> ActivePersons(CancellationToken ct);
     Task<IReadOnlyList<Lookup>> ActiveProjects(CancellationToken ct);
     Task<IReadOnlyList<Lookup>> ActiveLocations(CancellationToken ct);
     Task<Lookup?> UpdateCompany(long companyId, MasterRequest request, CancellationToken ct);
@@ -37,6 +37,8 @@ public interface IOperationsService
     Task<bool> DeleteDpr(long id, CancellationToken ct);
     Task<DprImageResponse> AddDprImage(long reportId, string fileName, string contentType, byte[] data, CancellationToken ct);
     Task<(byte[] Data, string ContentType, string FileName)?> GetDprImage(long imageId, CancellationToken ct);
+    Task<PersonDocumentResponse> SavePersonDocument(long personId, string documentType, string fileName, string contentType, byte[] data, CancellationToken ct);
+    Task<(byte[] Data, string ContentType, string FileName)?> GetPersonDocument(long personId, string documentType, CancellationToken ct);
 }
 
 public sealed class OperationsService(NpgsqlDataSource source) : IOperationsService
@@ -146,6 +148,34 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
         if(!await reader.ReadAsync(ct))return null;
         return ((byte[])reader[0],(string)reader[1],(string)reader[2]);
     }
+    public async Task<PersonDocumentResponse> SavePersonDocument(long personId, string documentType, string fileName, string contentType, byte[] data, CancellationToken ct)
+    {
+        var type = PersonDocumentType(documentType);
+        Text(fileName, "Image file name", 255);
+        Require(data.Length > 0 && data.Length <= 10_000_000, "Image must be between 1 byte and 10 MB.");
+        Require(contentType is "image/jpeg" or "image/png" or "image/webp" or "image/gif", "Only JPEG, PNG, WEBP and GIF images are supported.");
+        await using var c = await source.OpenConnectionAsync(ct);
+        Require(await Id(c, "SELECT count(*) FROM persons WHERE person_id=$1 AND active", ct, personId) == 1, "Active staff record was not found.");
+        await using var command = Command(c, """
+            INSERT INTO person_documents(person_id,document_type,file_name,content_type,file_size,image_data)
+            VALUES($1,$2,$3,$4,$5,$6)
+            ON CONFLICT(person_id,document_type) DO UPDATE SET
+                file_name=EXCLUDED.file_name,content_type=EXCLUDED.content_type,file_size=EXCLUDED.file_size,image_data=EXCLUDED.image_data,created_at=NOW()
+            RETURNING document_id,person_id,document_type,file_name,content_type,file_size,created_at
+            """, personId, type, fileName.Trim(), contentType, data.LongLength, data);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        Require(await reader.ReadAsync(ct), "Staff document could not be saved.");
+        return new(reader.GetInt64(0), reader.GetInt64(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetInt64(5), reader.GetFieldValue<DateTimeOffset>(6));
+    }
+    public async Task<(byte[] Data,string ContentType,string FileName)?> GetPersonDocument(long personId, string documentType, CancellationToken ct)
+    {
+        var type = PersonDocumentType(documentType);
+        await using var c = await source.OpenConnectionAsync(ct);
+        await using var command = Command(c, "SELECT image_data,content_type,file_name FROM person_documents WHERE person_id=$1 AND document_type=$2", personId, type);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct)) return null;
+        return ((byte[])reader[0], (string)reader[1], (string)reader[2]);
+    }
     private static NpgsqlCommand Command(NpgsqlConnection connection, string sql, params object?[] args)
     {
         var command = new NpgsqlCommand(sql, connection);
@@ -170,6 +200,28 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
     }
     private static void Require(bool valid, string message) { if (!valid) throw new ArgumentException(message); }
     private static void Text(string? value, string field, int max = 200) => Require(!string.IsNullOrWhiteSpace(value) && value.Length <= max, $"{field} is required (maximum {max} characters).");
+    private static string? OptionalText(string? value, string field, int max)
+    {
+        if (value is null) return null;
+        Require(value.Length <= max, $"{field} must be at most {max} characters.");
+        return value.Trim();
+    }
+    private static string PersonDocumentType(string value)
+    {
+        var normalized = value.Trim().ToUpperInvariant();
+        Require(normalized is "AADHAAR" or "BANK" or "PAN", "Document type must be Aadhaar, Bank or PAN.");
+        return normalized;
+    }
+    private static string PersonQuery(string predicate) => $"""
+        SELECT p.person_id id,p.person_name name,p.role type,p.start_date startDate,
+            p.aadhaar_number aadhaarNumber,p.bank_account_number bankAccountNumber,p.bank_ifsc_code bankIfscCode,p.pan_card_number panCardNumber,
+            MAX(d.document_id) FILTER (WHERE d.document_type='AADHAAR') aadhaarDocumentId,
+            MAX(d.document_id) FILTER (WHERE d.document_type='BANK') bankDocumentId,
+            MAX(d.document_id) FILTER (WHERE d.document_type='PAN') panCardDocumentId
+        FROM persons p LEFT JOIN person_documents d ON d.person_id=p.person_id
+        WHERE {predicate}
+        GROUP BY p.person_id,p.person_name,p.role,p.start_date,p.aadhaar_number,p.bank_account_number,p.bank_ifsc_code,p.pan_card_number
+        """;
     private static void Quantity(decimal value) => Require(value > 0 && value <= 99999999999.999m && decimal.Round(value, 3) == value, "Quantity must be positive with at most three decimal places.");
     private static void Shift(string? shift) => Require(shift is "MORNING" or "NIGHT", "Select Morning or Evening/Night shift.");
     private static IReadOnlyList<WorkLocation> WorkLocations(DprRow row) => row.Locations ??
@@ -227,8 +279,12 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
                 id = await Id(c, "INSERT INTO users(username,password_hash,role) VALUES($1,'!LOGIN_DISABLED','OPERATOR') RETURNING user_id", ct, r.Name.Trim());
                 break;
             case "persons":
-                Require(r.Type is "ENGINEER" or "SUPERVISOR" or "OPERATOR" or "OTHER", "Select a valid staff role.");
-                id = await Id(c, "INSERT INTO persons(person_name,role) VALUES($1,$2) RETURNING person_id", ct, r.Name.Trim(), r.Type);
+                Text(r.Type, "Staff role", 100);
+                var aadhaarNumber = OptionalText(r.AadhaarNumber, "Aadhaar number", 50);
+                var bankAccountNumber = OptionalText(r.BankAccountNumber, "Bank account number", 50);
+                var bankIfscCode = OptionalText(r.BankIfscCode, "IFSC code", 20);
+                var panCardNumber = OptionalText(r.PanCardNumber, "PAN card number", 50);
+                id = await Id(c, "INSERT INTO persons(person_name,role,start_date,aadhaar_number,bank_account_number,bank_ifsc_code,pan_card_number) VALUES($1,$2,$3,NULLIF(BTRIM($4),''),NULLIF(BTRIM($5),''),NULLIF(BTRIM($6),''),NULLIF(BTRIM($7),'')) RETURNING person_id", ct, r.Name.Trim(), r.Type!.Trim(), r.StartDate, aadhaarNumber, bankAccountNumber, bankIfscCode, panCardNumber);
                 break;
             case "vendors":
                 id = await Id(c, "INSERT INTO vendors(vendor_name) VALUES($1) RETURNING vendor_id", ct, r.Name.Trim());
@@ -249,10 +305,10 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
         await using var c=await source.OpenConnectionAsync(ct);
         return await Query<Lookup>(c,"SELECT m.machine_id id,m.machine_name_or_number name,m.measurement_type type,m.company_id companyId,m.start_date startDate FROM machines m JOIN companies c USING(company_id) WHERE m.active AND c.active ORDER BY m.machine_name_or_number",ct);
     }
-    public async Task<IReadOnlyList<Lookup>> ActivePersons(CancellationToken ct)
+    public async Task<IReadOnlyList<PersonLookup>> ActivePersons(CancellationToken ct)
     {
         await using var c=await source.OpenConnectionAsync(ct);
-        return await Query<Lookup>(c,"SELECT person_id id,person_name name,role type FROM persons WHERE active ORDER BY person_name",ct);
+        return await Query<PersonLookup>(c,PersonQuery("p.active") + " ORDER BY p.person_name",ct);
     }
     public async Task<IReadOnlyList<Lookup>> ActiveProjects(CancellationToken ct)
     {
@@ -311,10 +367,14 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
 
     public async Task<Lookup?> UpdatePerson(long personId, MasterRequest r, CancellationToken ct)
     {
-        Text(r.Name,"Staff name"); Require(r.Type is "ENGINEER" or "SUPERVISOR" or "OPERATOR" or "OTHER","Select a valid staff role.");
+        Text(r.Name,"Staff name"); Text(r.Type,"Staff role",100);
+        var aadhaarNumber = OptionalText(r.AadhaarNumber, "Aadhaar number", 50);
+        var bankAccountNumber = OptionalText(r.BankAccountNumber, "Bank account number", 50);
+        var bankIfscCode = OptionalText(r.BankIfscCode, "IFSC code", 20);
+        var panCardNumber = OptionalText(r.PanCardNumber, "PAN card number", 50);
         await using var c=await source.OpenConnectionAsync(ct); await using var tx=await c.BeginTransactionAsync(ct);
-        var changed=await Id(c,"UPDATE persons SET person_name=$2,role=$3 WHERE person_id=$1 RETURNING person_id",ct,personId,r.Name.Trim(),r.Type);
-        if(changed==0){await tx.RollbackAsync(ct);return null;} await tx.CommitAsync(ct); return new(changed,r.Name.Trim(),r.Type);
+        var changed=await Id(c,"UPDATE persons SET person_name=$2,role=$3,start_date=$4,aadhaar_number=CASE WHEN $5::text IS NULL THEN aadhaar_number ELSE NULLIF(BTRIM($5),'') END,bank_account_number=CASE WHEN $6::text IS NULL THEN bank_account_number ELSE NULLIF(BTRIM($6),'') END,bank_ifsc_code=CASE WHEN $7::text IS NULL THEN bank_ifsc_code ELSE NULLIF(BTRIM($7),'') END,pan_card_number=CASE WHEN $8::text IS NULL THEN pan_card_number ELSE NULLIF(BTRIM($8),'') END WHERE person_id=$1 RETURNING person_id",ct,personId,r.Name.Trim(),r.Type!.Trim(),r.StartDate,aadhaarNumber,bankAccountNumber,bankIfscCode,panCardNumber);
+        if(changed==0){await tx.RollbackAsync(ct);return null;} await tx.CommitAsync(ct); return new(changed,r.Name.Trim(),r.Type,null,null,r.StartDate);
     }
     public async Task<Lookup?> UpdateProject(long projectId, MasterRequest r, CancellationToken ct)
     {

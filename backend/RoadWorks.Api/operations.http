@@ -67,7 +67,14 @@ Content-Type: application/json
 POST {{baseUrl}}/api/masters/persons
 Content-Type: application/json
 
-{"name":"Site engineer","type":"ENGINEER"}
+{"name":"Site engineer","type":"Site Manager","startDate":"2026-01-15","aadhaarNumber":"123412341234","bankAccountNumber":"000123456789","bankIfscCode":"ABCD0123456","panCardNumber":"ABCDE1234F"}
+
+### Upload or replace a staff Aadhaar, bank or PAN image (select a local image in the REST client)
+PUT {{baseUrl}}/api/masters/persons/1/documents/AADHAAR
+Content-Type: multipart/form-data
+
+### Download a staff Aadhaar image
+GET {{baseUrl}}/api/masters/persons/1/documents/AADHAAR
 
 ### Save complete draft DPR (use actual master IDs)
 PUT {{baseUrl}}/api/dpr

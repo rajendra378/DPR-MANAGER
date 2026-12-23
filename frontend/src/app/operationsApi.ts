@@ -1,4 +1,5 @@
 export type Lookup = { id: number; name: string; type?: string; companyId?: number; projectId?: number; startDate?: string };
+export type PersonLookup = Lookup & { aadhaarNumber?: string; bankAccountNumber?: string; bankIfscCode?: string; panCardNumber?: string; aadhaarDocumentId?: number; bankDocumentId?: number; panCardDocumentId?: number };
 export type Masters = { companies: Lookup[]; machines: Lookup[]; projects: Lookup[]; locations: Lookup[]; users: Lookup[]; persons: Lookup[]; vendors: Lookup[] };
 export type WorkLocation = { locationId: number | null; endLocationId: number | null; side: string | null; shift: string | null; locationText: string | null; endLocationText: string | null };
 export type WorkAllocation = { companyId: number; quantity: number; trips: number | null; shift: string | null; remarks: string | null };
@@ -13,6 +14,12 @@ export type DieselVehicleRange = { machineId: number; machineName: string; compa
 export const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 export const litres = (n: number) => (Math.abs(n) < 0.0005 ? 0 : n).toLocaleString(undefined, { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 export class ApiError extends Error { constructor(message: string, public status: number) { super(message); } }
+export type PersonDocumentType = 'AADHAAR' | 'BANK' | 'PAN';
+export function personDocumentUrl(personId: number, documentType: PersonDocumentType) { return `/api/masters/persons/${personId}/documents/${documentType}`; }
+export async function uploadPersonDocument(personId: number, documentType: PersonDocumentType, file: File) {
+  const data = new FormData(); data.append('image', file);
+  return api(`masters/persons/${personId}/documents/${documentType}`, 'PUT', data);
+}
 export async function api<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
   const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
   const response = await fetch(`/api/${path}`, { method, headers: body && !isFormData ? { 'Content-Type': 'application/json' } : undefined, body: body ? (isFormData ? body as FormData : JSON.stringify(body)) : undefined, signal });

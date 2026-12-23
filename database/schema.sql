@@ -9,11 +9,29 @@ BEGIN;
 CREATE TABLE IF NOT EXISTS persons (
     person_id BIGSERIAL PRIMARY KEY,
     person_name VARCHAR(200) NOT NULL,
-    role VARCHAR(30) NOT NULL CHECK (role IN ('ENGINEER', 'SUPERVISOR', 'OPERATOR', 'OTHER')),
+    role VARCHAR(100) NOT NULL,
+    aadhaar_number VARCHAR(50),
+    bank_account_number VARCHAR(50),
+    bank_ifsc_code VARCHAR(20),
+    pan_card_number VARCHAR(50),
+    start_date DATE,
     phone VARCHAR(40),
     active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS person_documents (
+    document_id BIGSERIAL PRIMARY KEY,
+    person_id BIGINT NOT NULL REFERENCES persons(person_id) ON DELETE CASCADE,
+    document_type VARCHAR(20) NOT NULL CHECK (document_type IN ('AADHAAR', 'BANK', 'PAN')),
+    file_name VARCHAR(255) NOT NULL,
+    content_type VARCHAR(100) NOT NULL,
+    file_size BIGINT NOT NULL CHECK (file_size > 0 AND file_size <= 10000000),
+    image_data BYTEA NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (person_id, document_type)
+);
+CREATE INDEX IF NOT EXISTS idx_person_documents_person ON person_documents(person_id, document_type);
 
 CREATE TABLE IF NOT EXISTS users (
     user_id BIGSERIAL PRIMARY KEY,
