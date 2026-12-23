@@ -1,5 +1,17 @@
 namespace RoadWorks.Api.Contracts;
 
+/// <summary>Names of the deterministic, read-only report types supported by the planner.</summary>
+public static class ReportTypes
+{
+    public const string DieselByVehicle = "DIESEL_BY_VEHICLE";
+    public const string WorkByVehicle = "WORK_BY_VEHICLE";
+    public const string ProjectSummary = "PROJECT_SUMMARY";
+    public const string LabourCost = "LABOUR_COST";
+    public const string ExpenseSummary = "EXPENSE_SUMMARY";
+    public const string Maintenance = "MAINTENANCE";
+    public const string DieselEfficiency = "DIESEL_EFFICIENCY";
+}
+
 /// <summary>Requests one of the approved read-only reports.</summary>
 public sealed record ReportRequest(
     string? Prompt,

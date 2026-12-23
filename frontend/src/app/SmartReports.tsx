@@ -46,6 +46,7 @@ export function SmartReports() {
 
   const examples = [
     ['Diesel by vehicle', 'Show diesel consumed by each vehicle'],
+    ['Diesel efficiency', 'Show diesel efficiency by vehicle'],
     ['Work summary', 'Show working hours and trips by vehicle'],
     ['Project summary', 'Give me a project DPR summary']
   ];

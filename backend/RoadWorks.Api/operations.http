@@ -21,6 +21,22 @@ Content-Type: application/json
   "dieselRate":92
 }
 
+### Generate a diesel-efficiency report using existing readings
+POST {{baseUrl}}/api/reports/generate
+Content-Type: application/json
+
+{
+  "prompt":"Show diesel efficiency by vehicle",
+  "fromDate":"2026-12-01",
+  "toDate":"2026-12-23"
+}
+
+### Labour, expense and maintenance reports return a clear unavailable-data response for this schema
+POST {{baseUrl}}/api/reports/generate
+Content-Type: application/json
+
+{"prompt":"Show worker salary summary"}
+
 ### Generate a working report
 POST {{baseUrl}}/api/reports/generate
 Content-Type: application/json

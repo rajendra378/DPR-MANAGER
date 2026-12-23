@@ -53,6 +53,14 @@ try {
     Assert $ready 'API starts'
     $openapi = Invoke-RestMethod "http://localhost:$Port/openapi/v1.json"
     Assert ($null -ne $openapi.paths.'/api/dpr') 'OpenAPI describes DPR'
+    Assert ($null -ne $openapi.paths.'/api/reports/generate') 'OpenAPI describes AI reports'
+    Reject 'reports/generate' 'POST' @{prompt='';fromDate='2026-12-01';toDate='2026-12-23'} 400 'AI report rejects an empty prompt'
+    Reject 'reports/generate' 'POST' @{prompt='Show unsupported metrics';fromDate='2026-12-01';toDate='2026-12-23'} 400 'AI report rejects an unsupported prompt'
+    Reject 'reports/generate' 'POST' @{prompt='Show diesel consumed by each vehicle';fromDate='2026-12-23';toDate='2026-12-01'} 400 'AI report rejects a reversed date range'
+    Reject 'reports/generate' 'POST' @{prompt='Show diesel consumed by each vehicle';fromDate='2025-01-01';toDate='2026-12-23'} 400 'AI report rejects a range longer than 367 days'
+    Reject 'reports/generate' 'POST' @{prompt='Calculate diesel cost by vehicle';fromDate='2026-12-01';toDate='2026-12-23';dieselRate=-1} 400 'AI report rejects a negative diesel rate'
+    $noMatchReport=Api 'reports/generate' 'POST' @{prompt='Show diesel consumed by each vehicle';fromDate='2000-01-01';toDate='2000-01-31'}
+    Assert ($noMatchReport.reportType -eq 'DIESEL_BY_VEHICLE' -and $noMatchReport.rows.Count -eq 0) 'AI report returns an empty result for a range with no matches'
     Assert ((Api 'dpr/records').totalCount -eq 0) 'Stored DPR browser returns an empty list before any report is saved'
     Reject 'dpr/records?page=0' 'GET' $null 400 'Stored DPR list validates page bounds'
     Reject 'dpr/records?pageSize=101' 'GET' $null 400 'Stored DPR list caps page size'
@@ -276,6 +284,11 @@ try {
     Assert ($fuelLoaded.rows[0].dieselMorningLitres -eq 2 -and $fuelLoaded.rows[0].dieselNightLitres -eq 3 -and $fuelLoaded.rows[0].dieselTotalLitres -eq 5 -and $fuelLoaded.rows[0].personId -eq $staff.id) 'DPR stores period fuel and a generic staff person per vehicle'
     $fuelDay=Api 'diesel?date=2026-12-23'
     Assert ($fuelDay.totalLitres -eq 5 -and $fuelDay.morningLitres -eq 2 -and $fuelDay.nightLitres -eq 3 -and ($fuelDay.issues | Where-Object remarks -eq 'Daily DPR vehicle fuel').Count -eq 2) 'DPR fuel appears in diesel totals as two linked shift issues'
+    $efficiencyReport=Api 'reports/generate' 'POST' @{prompt='Show diesel efficiency by vehicle';fromDate='2026-12-23';toDate='2026-12-23'}
+    Assert ($efficiencyReport.reportType -eq 'DIESEL_EFFICIENCY' -and $efficiencyReport.rows.Count -eq 1 -and $efficiencyReport.rows[0].totalLitres -eq 5 -and $efficiencyReport.rows[0].workingQuantity -eq 5 -and $efficiencyReport.rows[0].efficiency -eq 1) 'AI report calculates diesel efficiency from existing work and fuel readings'
+    Reject 'reports/generate' 'POST' @{prompt='Show worker salary summary';fromDate='2026-12-01';toDate='2026-12-23'} 400 'AI report explains unavailable labour data'
+    Reject 'reports/generate' 'POST' @{prompt='Show project expenses';fromDate='2026-12-01';toDate='2026-12-23'} 400 'AI report explains unavailable expense data'
+    Reject 'reports/generate' 'POST' @{prompt='Show vehicle maintenance expenses';fromDate='2026-12-01';toDate='2026-12-23'} 400 'AI report explains unavailable maintenance data'
     $fuelRow.dieselMorningLitres=4;$fuelRow.dieselNightLitres=1
     Api 'dpr' 'PUT' $fuelReport | Out-Null
     Assert ((Api 'diesel?date=2026-12-23').totalLitres -eq 5 -and (Api 'diesel?date=2026-12-23').issues.Count -eq 2) 'Editing DPR fuel replaces linked issues without duplication'
