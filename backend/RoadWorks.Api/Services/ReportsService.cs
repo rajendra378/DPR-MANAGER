@@ -19,6 +19,10 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
     private const string ExpenseSummary = ReportTypes.ExpenseSummary;
     private const string Maintenance = ReportTypes.Maintenance;
     private const string DieselEfficiency = ReportTypes.DieselEfficiency;
+    private const string MaintenanceCost = ReportTypes.MaintenanceCost;
+    private const string ActiveRentedVehicles = ReportTypes.ActiveRentedVehicles;
+    private const string RentalUsage = ReportTypes.RentalUsage;
+    private const string MaintenanceHistory = ReportTypes.MaintenanceHistory;
 
     private sealed record PlannedReport(string Type, string Title);
 
@@ -56,7 +60,10 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
             DieselEfficiency => await DieselEfficiencyRows(connection, transaction, fromDate, toDate, request.MachineId, ct),
             ExpenseSummary => await ExpenseRows(connection, transaction, fromDate, toDate, request.ProjectId, request.Category, ct),
             LabourCost => throw new ArgumentException("Labour cost reports are not available because the current data model has no worker salary or labour-cost data."),
-            Maintenance => throw new ArgumentException("Maintenance reports are not available because the current data model has no maintenance amount and date data."),
+            MaintenanceCost => await MaintenanceCostRows(connection, transaction, fromDate, toDate, request.MachineId, ct),
+            ActiveRentedVehicles => await ActiveRentalRows(connection, transaction, request.MachineId, ct),
+            RentalUsage => await RentalUsageRows(connection, transaction, fromDate, toDate, request.MachineId, ct),
+            MaintenanceHistory => await MaintenanceHistoryRows(connection, transaction, fromDate, toDate, request.MachineId, ct),
             _ => throw new InvalidOperationException("The report planner returned an unsupported report type.")
         };
 
@@ -73,8 +80,14 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
             return new(DieselEfficiency, "Diesel efficiency by vehicle");
         if (normalized.Contains("labour") || normalized.Contains("labor") || normalized.Contains("salary") || normalized.Contains("worker"))
             return new(LabourCost, "Labour cost report");
+        if ((normalized.Contains("active") || normalized.Contains("current")) && (normalized.Contains("rental") || normalized.Contains("rented")))
+            return new(ActiveRentedVehicles, "Active rented vehicles");
+        if (normalized.Contains("maintenance") && (normalized.Contains("cost") || normalized.Contains("expense")))
+            return new(MaintenanceCost, "Maintenance cost by vehicle");
         if (normalized.Contains("maintenance") || normalized.Contains("repair"))
-            return new(Maintenance, "Vehicle maintenance report");
+            return new(MaintenanceHistory, "Maintenance history");
+        if (normalized.Contains("rental") || normalized.Contains("rented"))
+            return new(RentalUsage, "Rental usage by vehicle");
         if (normalized.Contains("expense") || normalized.Contains("expenses"))
             return new(ExpenseSummary, "Expense summary");
         if (normalized.Contains("diesel") || normalized.Contains("fuel") || normalized.Contains("litre") || normalized.Contains("liter"))
@@ -141,6 +154,47 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
                 new ReportColumn("project", "Project"),
                 new ReportColumn("totalAmount", "Total expense"),
                 new ReportColumn("expenseCount", "Expenses")
+            },
+            MaintenanceCost => new[]
+            {
+                new ReportColumn("vehicle", "Vehicle"),
+                new ReportColumn("maintenanceType", "Maintenance type"),
+                new ReportColumn("totalPartsCost", "Parts cost"),
+                new ReportColumn("totalLabourCost", "Labour cost"),
+                new ReportColumn("totalCost", "Total cost"),
+                new ReportColumn("recordCount", "Records")
+            },
+            ActiveRentedVehicles => new[]
+            {
+                new ReportColumn("vehicle", "Vehicle"),
+                new ReportColumn("rentalVendor", "Rental vendor"),
+                new ReportColumn("startDate", "Start date"),
+                new ReportColumn("startingMeter", "Starting meter"),
+                new ReportColumn("rentalAmount", "Rental amount"),
+                new ReportColumn("dieselQuantity", "Diesel quantity"),
+                new ReportColumn("totalOperatingCost", "Operating cost")
+            },
+            RentalUsage => new[]
+            {
+                new ReportColumn("vehicle", "Vehicle"),
+                new ReportColumn("rentalVendor", "Rental vendor"),
+                new ReportColumn("recordCount", "Records"),
+                new ReportColumn("meterUsage", "Meter usage"),
+                new ReportColumn("dieselQuantity", "Diesel quantity"),
+                new ReportColumn("contractRentalCost", "Rental cost"),
+                new ReportColumn("totalOperatingCost", "Operating cost")
+            },
+            MaintenanceHistory => new[]
+            {
+                new ReportColumn("startDate", "Date"),
+                new ReportColumn("vehicle", "Vehicle"),
+                new ReportColumn("maintenanceType", "Maintenance type"),
+                new ReportColumn("issueDescription", "Issue"),
+                new ReportColumn("workPerformed", "Work performed"),
+                new ReportColumn("partsCost", "Parts cost"),
+                new ReportColumn("labourCost", "Labour cost"),
+                new ReportColumn("totalCost", "Total cost"),
+                new ReportColumn("workshop", "Workshop")
             },
             _ => Array.Empty<ReportColumn>()
         };
@@ -268,6 +322,124 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
             .ToList();
     }
 
+    private static async Task<List<Dictionary<string, object?>>> MaintenanceCostRows(NpgsqlConnection connection, NpgsqlTransaction transaction, DateOnly fromDate, DateOnly toDate, long? machineId, CancellationToken ct)
+    {
+        var records = await ReadVehicleRecords(connection, transaction, fromDate, toDate, machineId, "MAINTENANCE", null, ct);
+        return records.GroupBy(record => new { record.MachineId, record.MachineName, record.MaintenanceType })
+            .Select(group =>
+            {
+                var parts = group.Sum(record => record.PartsCost ?? 0);
+                var labour = group.Sum(record => record.LabourCost ?? 0);
+                return new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["vehicle"] = group.Key.MachineName,
+                    ["maintenanceType"] = group.Key.MaintenanceType ?? "Not specified",
+                    ["totalPartsCost"] = parts,
+                    ["totalLabourCost"] = labour,
+                    ["totalCost"] = parts + labour,
+                    ["recordCount"] = group.Count()
+                };
+            })
+            .OrderByDescending(row => DecimalValue(row, "totalCost"))
+            .ToList();
+    }
+
+    private static async Task<List<Dictionary<string, object?>>> ActiveRentalRows(NpgsqlConnection connection, NpgsqlTransaction transaction, long? machineId, CancellationToken ct)
+    {
+        var records = await ReadVehicleRecords(connection, transaction, null, null, machineId, "RENTAL_USAGE", true, ct);
+        return records.Select(record =>
+        {
+            var derived = VehicleRecordCalculator.Calculate(record);
+            return new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["vehicle"] = record.MachineName,
+                ["rentalVendor"] = record.RentalVendor ?? "Not specified",
+                ["startDate"] = record.StartDate,
+                ["startingMeter"] = record.StartingMeter,
+                ["rentalAmount"] = record.RentalAmount,
+                ["dieselQuantity"] = record.DieselQuantity,
+                ["totalOperatingCost"] = derived.TotalOperatingCost
+            };
+        }).ToList();
+    }
+
+    private static async Task<List<Dictionary<string, object?>>> RentalUsageRows(NpgsqlConnection connection, NpgsqlTransaction transaction, DateOnly fromDate, DateOnly toDate, long? machineId, CancellationToken ct)
+    {
+        var records = await ReadVehicleRecords(connection, transaction, fromDate, toDate, machineId, "RENTAL_USAGE", null, ct);
+        return records.GroupBy(record => new { record.MachineId, record.MachineName })
+            .Select(group =>
+            {
+                var derived = group.Select(VehicleRecordCalculator.Calculate).ToArray();
+                var vendors = group.Select(record => record.RentalVendor).Where(vendor => !string.IsNullOrWhiteSpace(vendor)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                return new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["vehicle"] = group.Key.MachineName,
+                    ["rentalVendor"] = vendors.Length switch { 0 => "Not specified", 1 => vendors[0], _ => "Multiple" },
+                    ["recordCount"] = group.Count(),
+                    ["meterUsage"] = derived.Sum(value => value.MeterUsage ?? 0),
+                    ["dieselQuantity"] = group.Sum(record => record.DieselQuantity ?? 0),
+                    ["contractRentalCost"] = derived.Sum(value => value.ContractRentalCost ?? 0),
+                    ["totalOperatingCost"] = derived.Sum(value => value.TotalOperatingCost ?? 0)
+                };
+            })
+            .OrderByDescending(row => DecimalValue(row, "totalOperatingCost"))
+            .ToList();
+    }
+
+    private static async Task<List<Dictionary<string, object?>>> MaintenanceHistoryRows(NpgsqlConnection connection, NpgsqlTransaction transaction, DateOnly fromDate, DateOnly toDate, long? machineId, CancellationToken ct)
+    {
+        var records = await ReadVehicleRecords(connection, transaction, fromDate, toDate, machineId, "MAINTENANCE", null, ct);
+        return records.Select(record => new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["startDate"] = record.StartDate,
+            ["vehicle"] = record.MachineName,
+            ["maintenanceType"] = record.MaintenanceType ?? "Not specified",
+            ["issueDescription"] = record.IssueDescription ?? "Not specified",
+            ["workPerformed"] = record.WorkPerformed ?? "Not specified",
+            ["partsCost"] = record.PartsCost,
+            ["labourCost"] = record.LabourCost,
+            ["totalCost"] = (record.PartsCost ?? 0) + (record.LabourCost ?? 0),
+            ["workshop"] = record.Workshop ?? "Not specified"
+        }).ToList();
+    }
+
+    private static async Task<List<VehicleRecordData>> ReadVehicleRecords(NpgsqlConnection connection, NpgsqlTransaction transaction, DateOnly? fromDate, DateOnly? toDate, long? machineId, string recordType, bool? activeRental, CancellationToken ct)
+    {
+        const string sql = """
+            SELECT vr.vehicle_record_id,vr.record_type,vr.machine_id,m.machine_name_or_number,m.measurement_type,
+                   vr.hire_contract_id,v.vendor_name,vr.start_date,vr.end_date,vr.starting_meter,vr.ending_meter,
+                   vr.rental_amount,vr.diesel_quantity,vr.diesel_rate,vr.diesel_cost,vr.maintenance_type,
+                   vr.issue_description,vr.work_performed,vr.parts_cost,vr.labour_cost,vr.workshop,vr.next_service_date,
+                   vr.notes,vr.created_at,vr.updated_at,h.billing_basis,h.monthly_rent,h.divisor_rule,h.hourly_rate,h.km_rate
+            FROM vehicle_records vr
+            JOIN machines m ON m.machine_id=vr.machine_id
+            LEFT JOIN hire_contracts h ON h.contract_id=vr.hire_contract_id
+            LEFT JOIN vendors v ON v.vendor_id=h.vendor_id
+            WHERE ($1::date IS NULL OR vr.start_date >= $1)
+              AND ($2::date IS NULL OR vr.start_date <= $2)
+              AND ($3::bigint IS NULL OR vr.machine_id=$3)
+              AND vr.record_type=$4
+              AND ($5::boolean IS NULL OR ($5 AND vr.end_date IS NULL) OR (NOT $5 AND vr.end_date IS NOT NULL))
+            ORDER BY vr.start_date DESC,vr.vehicle_record_id DESC
+            """;
+        await using var command = Command(connection, transaction, sql, fromDate, toDate, machineId, recordType, activeRental);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        var records = new List<VehicleRecordData>();
+        while (await reader.ReadAsync(ct)) records.Add(ReadVehicleRecordData(reader));
+        return records;
+    }
+
+    private static VehicleRecordData ReadVehicleRecordData(NpgsqlDataReader reader)
+        => new(reader.GetInt64(0), reader.GetString(1), reader.GetInt64(2), reader.GetString(3), reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetInt64(5),
+            reader.IsDBNull(6) ? null : reader.GetString(6), reader.GetFieldValue<DateOnly>(7), reader.IsDBNull(8) ? null : reader.GetFieldValue<DateOnly>(8),
+            reader.GetFieldValue<decimal>(9), reader.IsDBNull(10) ? null : reader.GetFieldValue<decimal>(10), reader.IsDBNull(11) ? null : reader.GetFieldValue<decimal>(11),
+            reader.IsDBNull(12) ? null : reader.GetFieldValue<decimal>(12), reader.IsDBNull(13) ? null : reader.GetFieldValue<decimal>(13), reader.IsDBNull(14) ? null : reader.GetFieldValue<decimal>(14),
+            reader.IsDBNull(15) ? null : reader.GetString(15), reader.IsDBNull(16) ? null : reader.GetString(16), reader.IsDBNull(17) ? null : reader.GetString(17),
+            reader.IsDBNull(18) ? null : reader.GetFieldValue<decimal>(18), reader.IsDBNull(19) ? null : reader.GetFieldValue<decimal>(19), reader.IsDBNull(20) ? null : reader.GetString(20),
+            reader.IsDBNull(21) ? null : reader.GetFieldValue<DateOnly>(21), reader.IsDBNull(22) ? null : reader.GetString(22), reader.GetFieldValue<DateTimeOffset>(23), reader.GetFieldValue<DateTimeOffset>(24),
+            reader.IsDBNull(25) ? null : reader.GetString(25), reader.IsDBNull(26) ? null : reader.GetFieldValue<decimal>(26), reader.IsDBNull(27) ? null : reader.GetString(27),
+            reader.IsDBNull(28) ? null : reader.GetFieldValue<decimal>(28), reader.IsDBNull(29) ? null : reader.GetFieldValue<decimal>(29));
+
     private static Task<List<Dictionary<string, object?>>> WorkRows(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
@@ -373,6 +545,10 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
             ProjectSummary => $"{rows.Count} project(s), {Number(rows.Sum(row => DecimalValue(row, "dprCount")))} DPRs, {Number(rows.Sum(row => DecimalValue(row, "vehicleCount")))} vehicle entries, {Number(rows.Sum(row => DecimalValue(row, "workingDays")))} working days and {Number(rows.Sum(row => DecimalValue(row, "trips")))} trips.",
             DieselEfficiency => $"{rows.Count} vehicle(s), {Number(rows.Sum(row => DecimalValue(row, "workingQuantity")))} working quantity and {Number(rows.Sum(row => DecimalValue(row, "totalLitres")))} litres. Efficiency is calculated as the vehicle unit per litre where both values are available.",
             ExpenseSummary => $"{rows.Count} category/project group(s), total expense {Number(rows.Sum(row => DecimalValue(row, "totalAmount")))}.",
+            MaintenanceCost => $"{rows.Count} vehicle/maintenance group(s), total maintenance cost {Number(rows.Sum(row => DecimalValue(row, "totalCost")))}.",
+            ActiveRentedVehicles => $"{rows.Count} active rented vehicle record(s).",
+            RentalUsage => $"{rows.Count} vehicle(s), {Number(rows.Sum(row => DecimalValue(row, "meterUsage")))} meter usage and total operating cost {Number(rows.Sum(row => DecimalValue(row, "totalOperatingCost")))}.",
+            MaintenanceHistory => $"{rows.Count} maintenance record(s), total maintenance cost {Number(rows.Sum(row => DecimalValue(row, "totalCost")))}.",
             _ => "Report generated."
         };
     }

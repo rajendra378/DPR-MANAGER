@@ -81,6 +81,21 @@ Content-Type: application/json
 
 {"expenseDate":"2026-12-23","projectId":1,"category":"Materials","description":"Road aggregate updated","amount":1300.50}
 
+### Create a rental-usage vehicle record
+POST {{baseUrl}}/api/vehicle-records
+Content-Type: application/json
+
+{"recordType":"RENTAL_USAGE","machineId":1,"hireContractId":1,"startDate":"2026-12-23","startingMeter":100,"dieselQuantity":10,"dieselRate":92,"dieselCost":920,"notes":"Active rental"}
+
+### List active rental-usage records
+GET {{baseUrl}}/api/vehicle-records?activeRental=true
+
+### Create a maintenance vehicle record
+POST {{baseUrl}}/api/vehicle-records
+Content-Type: application/json
+
+{"recordType":"MAINTENANCE","machineId":1,"startDate":"2026-12-23","startingMeter":100,"maintenanceType":"Service","issueDescription":"Routine service","partsCost":50,"labourCost":25}
+
 ### Browse all stored DPRs, newest first (25 per page by default)
 GET {{baseUrl}}/api/dpr/records
 

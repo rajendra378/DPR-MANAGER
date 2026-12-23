@@ -14,6 +14,7 @@ builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(builder.Configuration
 builder.Services.AddScoped<IOperationsService, OperationsService>();
 builder.Services.AddScoped<IReportsService, ReportsService>();
 builder.Services.AddScoped<IExpensesService, ExpensesService>();
+builder.Services.AddScoped<IVehicleRecordsService, VehicleRecordsService>();
 builder.Services.AddDbContext<RoadWorksDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("RoadWorks")));
 builder.Services.AddCors(options => options.AddPolicy("frontend", policy =>

@@ -8,6 +8,7 @@ import { StoredDprs } from './StoredDprs';
 import { MasterRegisters } from './MasterRegisters';
 import { SmartReports } from './SmartReports';
 import { Expenses } from './Expenses';
+import { VehicleRecords } from './VehicleRecords';
 const empty: Masters = { companies: [], machines: [], projects: [], locations: [], users: [], persons: [], vendors: [] };
 function Options({ items }: { items: Lookup[] }) { return <><option value="">Select…</option>{items.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}</>; }
 function Shifts() { return <><option value="MORNING">Morning</option><option value="NIGHT">Evening / Night</option></>; }
@@ -24,7 +25,7 @@ export function App() {
   }
   useEffect(() => { void refresh(); }, []);
   return <div className="app-shell"><header className="site-header"><div className="site-brand"><div className="brand-mark">RW</div><div className="brand-copy"><strong>RoadWorks</strong><span>Fleet & DPR</span></div></div>
-    <nav className="main-navigation" aria-label="Main navigation">{['Daily DPR', 'Diesel tab', 'Setup', 'Records', 'Expenses', 'AI Reports'].map(item => <button key={item} title={item} className={`nav-item ${page === item ? 'active' : ''}`} onClick={() => {
+    <nav className="main-navigation" aria-label="Main navigation">{['Daily DPR', 'Diesel tab', 'Setup', 'Records', 'Expenses', 'Vehicle Records', 'AI Reports'].map(item => <button key={item} title={item} className={`nav-item ${page === item ? 'active' : ''}`} onClick={() => {
       if (page === item) return;
       setPage(item);
     }}><span className="nav-dot" />{item}</button>)}</nav><span className="user-pill site-user-pill">Fleet & diesel records</span></header>
@@ -37,6 +38,7 @@ export function App() {
         <div className={`page-view ${page === 'Setup' ? 'active' : ''}`} aria-hidden={page !== 'Setup'}><Setup m={masters} refresh={refresh} /></div>
         <div className={`page-view ${page === 'Records' ? 'active' : ''}`} aria-hidden={page !== 'Records'}><StoredDprs machines={masters.machines} onEditReport={(projectId, date) => { setDprTarget({ projectId, date }); setPage('Daily DPR'); }} /></div>
         <div className={`page-view ${page === 'Expenses' ? 'active' : ''}`} aria-hidden={page !== 'Expenses'}><Expenses m={masters} /></div>
+        <div className={`page-view ${page === 'Vehicle Records' ? 'active' : ''}`} aria-hidden={page !== 'Vehicle Records'}><VehicleRecords m={masters} /></div>
         <div className={`page-view ${page === 'AI Reports' ? 'active' : ''}`} aria-hidden={page !== 'AI Reports'}><SmartReports /></div>
       </>}
     </main></div>;

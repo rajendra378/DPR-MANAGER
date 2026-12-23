@@ -10,6 +10,10 @@ public static class ReportTypes
     public const string ExpenseSummary = "EXPENSE_SUMMARY";
     public const string Maintenance = "MAINTENANCE";
     public const string DieselEfficiency = "DIESEL_EFFICIENCY";
+    public const string MaintenanceCost = "MAINTENANCE_COST";
+    public const string ActiveRentedVehicles = "ACTIVE_RENTED_VEHICLES";
+    public const string RentalUsage = "RENTAL_USAGE";
+    public const string MaintenanceHistory = "MAINTENANCE_HISTORY";
 }
 
 /// <summary>Requests one of the approved read-only reports.</summary>

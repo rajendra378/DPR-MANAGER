@@ -48,7 +48,11 @@ export function SmartReports() {
     ['Diesel by vehicle', 'Show diesel consumed by each vehicle'],
     ['Diesel efficiency', 'Show diesel efficiency by vehicle'],
     ['Work summary', 'Show working hours and trips by vehicle'],
-    ['Project summary', 'Give me a project DPR summary']
+    ['Project summary', 'Give me a project DPR summary'],
+    ['Maintenance cost', 'Show vehicle maintenance expenses'],
+    ['Active rentals', 'Show active rented vehicles'],
+    ['Rental usage', 'Show rental usage by vehicle'],
+    ['Maintenance history', 'Show maintenance history']
   ];
 
   return <>

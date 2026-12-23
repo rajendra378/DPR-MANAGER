@@ -102,6 +102,27 @@ try {
     Assert ($categoryReport.reportType -eq 'EXPENSE_SUMMARY' -and $categoryReport.rows.Count -eq 1) 'Expense AI report supports category filtering'
     $vendor=Api 'masters/vendors' 'POST' @{name='Test Vendor'}
     $vendorCompany=Api 'masters/companies' 'POST' @{name='Vendor Ownership Company';type='VENDOR'}
+    $contractIdOutput=Sql $testDb "INSERT INTO hire_contracts(machine_id,vendor_id,monthly_rent,billing_basis,start_date) VALUES($($vehicle.id),$($vendor.id),300,'MONTHLY','2026-01-01') RETURNING contract_id"
+    $contractId=[long](($contractIdOutput | Select-Object -First 1).ToString().Trim())
+    $rental=Api 'vehicle-records' 'POST' @{recordType='RENTAL_USAGE';machineId=$vehicle.id;hireContractId=$contractId;startDate='2026-12-22';endDate='2026-12-23';startingMeter=100;endingMeter=130;rentalAmount=999;dieselQuantity=10;dieselRate=92;dieselCost=100;notes='Rental fixture'}
+    Assert ($rental.recordType -eq 'RENTAL_USAGE' -and $rental.meterUsage -eq 30 -and $rental.rentalDurationDays -eq 2 -and $rental.dieselEfficiency -eq 3 -and $rental.contractRentalCost -eq 300 -and $rental.totalOperatingCost -eq 400) 'Rental record calculates usage, duration, efficiency and contract operating cost'
+    $maintenance=Api 'vehicle-records' 'POST' @{recordType='MAINTENANCE';machineId=$vehicle.id;startDate='2026-12-21';startingMeter=90;maintenanceType='Service';issueDescription='Routine service';workPerformed='Oil change';partsCost=50;labourCost=25;workshop='Test workshop'}
+    Assert ($maintenance.recordType -eq 'MAINTENANCE' -and $maintenance.partsCost -eq 50 -and $maintenance.labourCost -eq 25) 'Maintenance record accepts optional maintenance fields'
+    $activeRental=Api 'vehicle-records' 'POST' @{recordType='RENTAL_USAGE';machineId=$vehicle.id;startDate='2026-12-23';startingMeter=130;dieselQuantity=2}
+    Assert ($activeRental.endDate -eq $null -and $activeRental.endingMeter -eq $null) 'Active rental allows null end date and ending meter'
+    $activeRecords=Api 'vehicle-records?activeRental=true'
+    Assert ($activeRecords.items.Count -gt 0 -and (@($activeRecords.items | Where-Object { $_.id -eq $activeRental.id }).Count -eq 1) -and $activeRecords.activeRentalCount -ge 1) 'Vehicle records filter active rentals'
+    $editedRental=Api "vehicle-records/$($rental.id)" 'PUT' @{recordType='RENTAL_USAGE';machineId=$vehicle.id;hireContractId=$contractId;startDate='2026-12-22';endDate='2026-12-23';startingMeter=100;endingMeter=140;rentalAmount=999;dieselQuantity=10;dieselRate=92;dieselCost=100;notes='Updated rental fixture'}
+    Assert ($editedRental.meterUsage -eq 40 -and $editedRental.totalOperatingCost -eq 400) 'Vehicle record update recalculates derived values'
+    Reject 'vehicle-records' 'POST' @{recordType='RENTAL_USAGE';machineId=$vehicle.id;startDate='2026-12-24';endDate='2026-12-23';startingMeter=1} 400 'Vehicle record rejects reversed dates'
+    Reject 'vehicle-records' 'POST' @{recordType='RENTAL_USAGE';machineId=$vehicle.id;startDate='2026-12-23';startingMeter=10;endingMeter=9} 400 'Vehicle record rejects decreasing meters'
+    Reject 'vehicle-records' 'POST' @{recordType='RENTAL_USAGE';machineId=$vehicle.id;hireContractId=999999;startDate='2026-12-23';startingMeter=10} 400 'Vehicle record rejects an invalid hire contract'
+    $maintenanceReport=Api 'reports/generate' 'POST' @{prompt='Show vehicle maintenance expenses';fromDate='2026-12-01';toDate='2026-12-23';machineId=$vehicle.id}
+    Assert ($maintenanceReport.reportType -eq 'MAINTENANCE_COST' -and $maintenanceReport.rows.Count -eq 1 -and $maintenanceReport.rows[0].totalCost -eq 75) 'Maintenance cost report returns grouped cost'
+    $activeRentalReport=Api 'reports/generate' 'POST' @{prompt='Show active rented vehicles';machineId=$vehicle.id}
+    Assert ($activeRentalReport.reportType -eq 'ACTIVE_RENTED_VEHICLES' -and $activeRentalReport.rows.Count -ge 1) 'Active rented vehicles report returns active records'
+    $rentalUsageReport=Api 'reports/generate' 'POST' @{prompt='Show rental usage by vehicle';fromDate='2026-12-01';toDate='2026-12-23';machineId=$vehicle.id}
+    Assert ($rentalUsageReport.reportType -eq 'RENTAL_USAGE' -and $rentalUsageReport.rows.Count -eq 1 -and $rentalUsageReport.rows[0].meterUsage -eq 40) 'Rental usage report returns derived usage'
     $masters=Api 'masters'
     Assert ($masters.machines.Count -eq 2 -and $masters.users.Count -eq 1 -and ($masters.vendors | Where-Object id -eq $vendor.id).name -eq 'Test Vendor' -and ($masters.companies | Where-Object id -eq $vendorCompany.id).type -eq 'VENDOR') 'Master setup persists own/external/vendor companies, recorder and vendor'
     $registeredCompanies=Api 'masters/companies'
@@ -307,7 +328,8 @@ try {
     Reject 'reports/generate' 'POST' @{prompt='Show worker salary summary';fromDate='2026-12-01';toDate='2026-12-23'} 400 'AI report explains unavailable labour data'
     $expenseSummary=Api 'reports/generate' 'POST' @{prompt='Show project expenses';fromDate='2026-12-01';toDate='2026-12-23'}
     Assert ($expenseSummary.reportType -eq 'EXPENSE_SUMMARY' -and $expenseSummary.rows.Count -eq 1) 'AI report summarizes expenses from the expense register'
-    Reject 'reports/generate' 'POST' @{prompt='Show vehicle maintenance expenses';fromDate='2026-12-01';toDate='2026-12-23'} 400 'AI report explains unavailable maintenance data'
+    $maintenanceSummary=Api 'reports/generate' 'POST' @{prompt='Show vehicle maintenance expenses';fromDate='2026-12-01';toDate='2026-12-23'}
+    Assert ($maintenanceSummary.reportType -eq 'MAINTENANCE_COST' -and $maintenanceSummary.rows.Count -eq 1) 'AI report summarizes maintenance data'
     $fuelRow.dieselMorningLitres=4;$fuelRow.dieselNightLitres=1
     Api 'dpr' 'PUT' $fuelReport | Out-Null
     Assert ((Api 'diesel?date=2026-12-23').totalLitres -eq 5 -and (Api 'diesel?date=2026-12-23').issues.Count -eq 2) 'Editing DPR fuel replaces linked issues without duplication'
