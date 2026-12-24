@@ -27,21 +27,56 @@ function displayValue(value: unknown, key: string) {
   return String(value);
 }
 
+function csvCell(value: string) {
+  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+}
+
+function reportFileSlug(report: ReportResponse) {
+  const title = (report.title || report.reportType).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return `${title || 'report'}-${report.fromDate}-to-${report.toDate}.csv`;
+}
+
+function reportCsv(report: ReportResponse) {
+  const lines = [
+    ['Report title', report.title],
+    ['Date range', `${report.fromDate} to ${report.toDate}`],
+    ['Summary', report.summary],
+    [],
+    report.columns.map(column => column.label),
+    ...report.rows.map(row => report.columns.map(column => displayValue(row[column.key], column.key)))
+  ];
+  return `\uFEFF${lines.map(line => line.map(value => csvCell(String(value ?? ''))).join(',')).join('\r\n')}\r\n`;
+}
+
 export function SmartReports() {
   const [prompt, setPrompt] = useState('');
   const [fromDate, setFromDate] = useState(monthStart);
   const [toDate, setToDate] = useState(today);
   const [dieselRate, setDieselRate] = useState('');
-  const [report, setReport] = useState<ReportResponse | null>(null);
+  const [report, setReport] = useState<ReportResponse | null>(null), [exportMessage, setExportMessage] = useState('');
   const [loading, setLoading] = useState(false), [error, setError] = useState('');
 
   async function generate(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setLoading(true); setError(''); setReport(null);
+    event.preventDefault(); setLoading(true); setError(''); setReport(null); setExportMessage('');
     try {
       const rate = dieselRate.trim() ? Number(dieselRate) : null;
       if (rate !== null && !Number.isFinite(rate)) throw new Error('Diesel rate must be a valid number.');
       setReport(await api<ReportResponse>('reports/generate', 'POST', { prompt: prompt.trim(), fromDate, toDate, dieselRate: rate }));
     } catch (e) { setError((e as Error).message); } finally { setLoading(false); }
+  }
+
+  function exportCsv() {
+    if (!report || report.rows.length === 0) { setExportMessage('There are no report rows to export.'); return; }
+    const blob = new Blob([reportCsv(report)], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = reportFileSlug(report);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    setExportMessage(`CSV exported as ${link.download}.`);
   }
 
   const examples = [
@@ -71,7 +106,8 @@ export function SmartReports() {
       {error && <p className="notice error" role="alert">{error}</p>}
     </section>
     {report && <section className="panel smart-report-result" aria-live="polite">
-      <div className="section-heading"><div><h2>{report.title}</h2><p>{report.summary}</p><small>{report.fromDate} to {report.toDate}</small></div><button type="button" onClick={() => window.print()}>Print / Save PDF</button></div>
+      <div className="section-heading"><div><h2>{report.title}</h2><p>{report.summary}</p><small>{report.fromDate} to {report.toDate}</small></div><div className="smart-report-actions"><button type="button" onClick={() => window.print()}>Print / Save PDF</button><button type="button" onClick={exportCsv}>Export CSV</button></div></div>
+      {exportMessage && <p className={`notice ${report.rows.length ? 'success' : 'warning'}`} role="status">{exportMessage}</p>}
       {report.rows.length ? <div className="table-scroll"><table><thead><tr>{report.columns.map(column => <th key={column.key}>{column.label}</th>)}</tr></thead><tbody>{report.rows.map((row, index) => <tr key={index}>{report.columns.map(column => <td key={column.key}>{displayValue(row[column.key], column.key)}</td>)}</tr>)}</tbody></table></div> : <p className="empty">No records found for this report and date range.</p>}
     </section>}
   </>;
