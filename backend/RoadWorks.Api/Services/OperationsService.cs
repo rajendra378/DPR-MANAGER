@@ -10,7 +10,7 @@ public interface IOperationsService
     Task<Lookup> CreateMaster(string kind, MasterRequest request, CancellationToken ct);
     Task<IReadOnlyList<Lookup>> ActiveCompanies(CancellationToken ct);
     Task<IReadOnlyList<Lookup>> ActiveMachines(CancellationToken ct);
-    Task<IReadOnlyList<PersonLookup>> ActivePersons(CancellationToken ct);
+    Task<IReadOnlyList<PersonLookup>> ActivePersons(bool includeSensitiveStaff, CancellationToken ct);
     Task<IReadOnlyList<Lookup>> ActiveProjects(CancellationToken ct);
     Task<IReadOnlyList<Lookup>> ActiveLocations(CancellationToken ct);
     Task<Lookup?> UpdateCompany(long companyId, MasterRequest request, CancellationToken ct);
@@ -212,7 +212,7 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
         Require(normalized is "AADHAAR" or "BANK" or "PAN", "Document type must be Aadhaar, Bank or PAN.");
         return normalized;
     }
-    private static string PersonQuery(string predicate) => $"""
+    private static string PersonQuery(string predicate, bool includeSensitive) => includeSensitive ? $"""
         SELECT p.person_id id,p.person_name name,p.role type,p.start_date startDate,
             p.aadhaar_number aadhaarNumber,p.bank_account_number bankAccountNumber,p.bank_ifsc_code bankIfscCode,p.pan_card_number panCardNumber,
             MAX(d.document_id) FILTER (WHERE d.document_type='AADHAAR') aadhaarDocumentId,
@@ -221,6 +221,10 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
         FROM persons p LEFT JOIN person_documents d ON d.person_id=p.person_id
         WHERE {predicate}
         GROUP BY p.person_id,p.person_name,p.role,p.start_date,p.aadhaar_number,p.bank_account_number,p.bank_ifsc_code,p.pan_card_number
+        """ : $"""
+        SELECT p.person_id id,p.person_name name,p.role type,p.start_date startDate
+        FROM persons p
+        WHERE {predicate}
         """;
     private static void Quantity(decimal value) => Require(value > 0 && value <= 99999999999.999m && decimal.Round(value, 3) == value, "Quantity must be positive with at most three decimal places.");
     private static void Shift(string? shift) => Require(shift is "MORNING" or "NIGHT", "Select Morning or Evening/Night shift.");
@@ -305,10 +309,10 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
         await using var c=await source.OpenConnectionAsync(ct);
         return await Query<Lookup>(c,"SELECT m.machine_id id,m.machine_name_or_number name,m.measurement_type type,m.company_id companyId,m.start_date startDate FROM machines m JOIN companies c USING(company_id) WHERE m.active AND c.active ORDER BY m.machine_name_or_number",ct);
     }
-    public async Task<IReadOnlyList<PersonLookup>> ActivePersons(CancellationToken ct)
+    public async Task<IReadOnlyList<PersonLookup>> ActivePersons(bool includeSensitiveStaff, CancellationToken ct)
     {
         await using var c=await source.OpenConnectionAsync(ct);
-        return await Query<PersonLookup>(c,PersonQuery("p.active") + " ORDER BY p.person_name",ct);
+        return await Query<PersonLookup>(c,PersonQuery("p.active", includeSensitiveStaff) + " ORDER BY p.person_name",ct);
     }
     public async Task<IReadOnlyList<Lookup>> ActiveProjects(CancellationToken ct)
     {

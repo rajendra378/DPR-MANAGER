@@ -70,7 +70,7 @@ Content-Type: application/json
 {"expenseDate":"2026-12-23","projectId":1,"category":"Materials","description":"Road aggregate","amount":1250.50,"vendorOrPayee":"Example supplier","paymentMethod":"UPI","receiptReference":"INV-1001","notes":"Phase 3 fixture"}
 
 ### List expenses with filters
-GET {{baseUrl}}/api/expenses?fromDate=2026-12-01&toDate=2026-12-23&projectId=1&category=Materials
+GET {{baseUrl}}/api/expenses?fromDate=2026-12-01&toDate=2026-12-23&projectId=1&category=Materials&vendorOrPayee=Example%20supplier
 
 ### Read one expense (use an id from the create response)
 GET {{baseUrl}}/api/expenses/1

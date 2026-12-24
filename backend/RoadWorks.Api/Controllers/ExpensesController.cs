@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using RoadWorks.Api.Contracts;
+using RoadWorks.Api.Middleware;
 using RoadWorks.Api.Services;
 
 namespace RoadWorks.Api.Controllers;
@@ -9,6 +10,7 @@ namespace RoadWorks.Api.Controllers;
 public sealed class ExpensesController(IExpensesService service) : ControllerBase
 {
     [HttpPost]
+    [RequireRole(AppRoles.Admin, AppRoles.Manager, AppRoles.Recorder)]
     [EndpointSummary("Create a project or general expense")]
     public async Task<ActionResult<ExpenseResponse>> Create(ExpenseRequest request, CancellationToken ct)
     {
@@ -17,9 +19,9 @@ public sealed class ExpensesController(IExpensesService service) : ControllerBas
     }
 
     [HttpGet]
-    [EndpointSummary("List expenses with optional date, project and category filters")]
-    public async Task<ActionResult<ExpenseListResponse>> List(DateOnly? fromDate, DateOnly? toDate, long? projectId, string? category, CancellationToken ct)
-        => Ok(await service.List(fromDate, toDate, projectId, category, ct));
+    [EndpointSummary("List expenses with optional date, project, category and vendor/payee filters")]
+    public async Task<ActionResult<ExpenseListResponse>> List(DateOnly? fromDate, DateOnly? toDate, long? projectId, string? category, string? vendorOrPayee, CancellationToken ct)
+        => Ok(await service.List(fromDate, toDate, projectId, category, vendorOrPayee, ct));
 
     [HttpGet("{id:long}")]
     [EndpointSummary("Read one expense")]
@@ -30,6 +32,7 @@ public sealed class ExpensesController(IExpensesService service) : ControllerBas
     }
 
     [HttpPut("{id:long}")]
+    [RequireRole(AppRoles.Admin, AppRoles.Manager, AppRoles.Recorder)]
     [EndpointSummary("Edit one expense")]
     public async Task<ActionResult<ExpenseResponse>> Update(long id, ExpenseRequest request, CancellationToken ct)
     {

@@ -11,6 +11,7 @@ public sealed class ApiExceptionHandler(ILogger<ApiExceptionHandler> logger) : I
         var (status,detail)=exception switch
         {
             ArgumentException => (400,exception.Message),
+            UnauthorizedAccessException => (401,"Invalid username/email or password."),
             InvalidOperationException => (409,exception.Message),
             PostgresException { SqlState: "23505" } => (409,"A record with these details already exists."),
             PostgresException { SqlState: "23503" or "23514" or "23502" or "22003" or "22001" } => (400,"The record contains an invalid reference or value. Refresh and check the entries."),

@@ -7,7 +7,7 @@ namespace RoadWorks.Api.Services;
 public interface IExpensesService
 {
     Task<ExpenseResponse> Create(ExpenseRequest request, CancellationToken ct);
-    Task<ExpenseListResponse> List(DateOnly? fromDate, DateOnly? toDate, long? projectId, string? category, CancellationToken ct);
+    Task<ExpenseListResponse> List(DateOnly? fromDate, DateOnly? toDate, long? projectId, string? category, string? vendorOrPayee, CancellationToken ct);
     Task<ExpenseResponse?> Get(long id, CancellationToken ct);
     Task<ExpenseResponse?> Update(long id, ExpenseRequest request, CancellationToken ct);
 }
@@ -32,13 +32,14 @@ public sealed class ExpensesService(NpgsqlDataSource source) : IExpensesService
         return result;
     }
 
-    public async Task<ExpenseListResponse> List(DateOnly? fromDate, DateOnly? toDate, long? projectId, string? category, CancellationToken ct)
+    public async Task<ExpenseListResponse> List(DateOnly? fromDate, DateOnly? toDate, long? projectId, string? category, string? vendorOrPayee, CancellationToken ct)
     {
         Require(fromDate is null || fromDate.Value != default, "From date is invalid.");
         Require(toDate is null || toDate.Value != default, "To date is invalid.");
         Require(fromDate is null || toDate is null || toDate >= fromDate, "To date cannot be before From date.");
         Require(projectId is null or > 0, "ProjectId must be a positive project id.");
         var cleanCategory = OptionalText(category, "Category filter", 100);
+        var cleanVendorOrPayee = OptionalText(vendorOrPayee, "Vendor or payee filter", 200);
 
         await using var connection = await source.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
@@ -56,8 +57,9 @@ public sealed class ExpensesService(NpgsqlDataSource source) : IExpensesService
               AND ($2::date IS NULL OR e.expense_date <= $2)
               AND ($3::bigint IS NULL OR e.project_id=$3)
               AND ($4::text IS NULL OR e.category=$4)
+              AND ($5::text IS NULL OR e.vendor_or_payee=$5)
             ORDER BY e.expense_date DESC,e.expense_id DESC
-            """, fromDate, toDate, projectId, cleanCategory);
+            """, fromDate, toDate, projectId, cleanCategory, cleanVendorOrPayee);
         await using var reader = await command.ExecuteReaderAsync(ct);
         var items = new List<ExpenseResponse>();
         var total = 0m;

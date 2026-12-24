@@ -1,1 +1,3 @@
-export { App } from './OperationsApp';
+import { AuthGate } from './Auth';
+
+export function App() { return <AuthGate />; }

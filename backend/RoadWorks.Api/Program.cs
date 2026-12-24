@@ -11,6 +11,14 @@ builder.Services.AddOpenApi();
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<ApiExceptionHandler>();
 builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(builder.Configuration.GetConnectionString("RoadWorks")!));
+builder.Services.AddHttpContextAccessor();
+var sessionMinutes = int.TryParse(builder.Configuration["Auth:SessionLifetimeMinutes"], out var configuredMinutes) && configuredMinutes is >= 15 and <= 43200
+    ? configuredMinutes
+    : 480;
+builder.Services.AddSingleton(new AuthOptions(builder.Configuration["Auth:BootstrapSecret"], TimeSpan.FromMinutes(sessionMinutes)));
+builder.Services.AddScoped<ISecurityAuditService, SecurityAuditService>();
+builder.Services.AddScoped<IAppAuthService, AuthService>();
+builder.Services.AddScoped<IUserManagementService, UserManagementService>();
 builder.Services.AddScoped<IOperationsService, OperationsService>();
 builder.Services.AddScoped<IReportsService, ReportsService>();
 builder.Services.AddScoped<IExpensesService, ExpensesService>();
@@ -25,6 +33,8 @@ app.UseExceptionHandler();
 if (app.Environment.IsDevelopment()) app.MapOpenApi();
 
 app.UseCors("frontend");
+app.UseRouting();
+app.UseMiddleware<AuthMiddleware>();
 app.MapGet("/health", () => Results.Ok(new { status = "ok", service = "roadworks-api" }));
 app.MapControllers();
 

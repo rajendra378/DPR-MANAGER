@@ -1,18 +1,20 @@
 using Microsoft.AspNetCore.Mvc;
 using RoadWorks.Api.Contracts;
+using RoadWorks.Api.Middleware;
 using RoadWorks.Api.Services;
 
 namespace RoadWorks.Api.Controllers;
 
 [ApiController]
 [Route("api")]
-public sealed class OperationsController(IOperationsService service) : ControllerBase
+public sealed class OperationsController(IOperationsService service, ISecurityAuditService audit) : ControllerBase
 {
     [HttpGet("masters")]
     [EndpointSummary("List companies, vehicles and daily-entry selections")]
     public async Task<ActionResult<Masters>> Masters(CancellationToken ct) => Ok(await service.Masters(ct));
 
     [HttpPost("masters/{kind}")]
+    [RequireRole(AppRoles.Admin)]
     [EndpointSummary("Register a company, vehicle, project or location")]
     public async Task<ActionResult<Lookup>> CreateMaster(string kind, MasterRequest request, CancellationToken ct)
     {
@@ -28,13 +30,15 @@ public sealed class OperationsController(IOperationsService service) : Controlle
     public async Task<ActionResult<IReadOnlyList<Lookup>>> Machines(CancellationToken ct)
         => Ok(await service.ActiveMachines(ct));
     [HttpGet("masters/persons")]
+    [RequireRole(AppRoles.Admin, AppRoles.Manager, AppRoles.Recorder)]
     [EndpointSummary("Load currently active registered staff with optional identity details")]
-    public async Task<ActionResult<IReadOnlyList<PersonLookup>>> Persons(CancellationToken ct)=>Ok(await service.ActivePersons(ct));
+    public async Task<ActionResult<IReadOnlyList<PersonLookup>>> Persons(CancellationToken ct)=>Ok(await service.ActivePersons(User.IsInRole(AppRoles.Admin), ct));
     [HttpGet("masters/projects")]
     public async Task<ActionResult<IReadOnlyList<Lookup>>> Projects(CancellationToken ct)=>Ok(await service.ActiveProjects(ct));
     [HttpGet("masters/locations")]
     public async Task<ActionResult<IReadOnlyList<Lookup>>> Locations(CancellationToken ct)=>Ok(await service.ActiveLocations(ct));
     [HttpPut("masters/companies/{id:long}")]
+    [RequireRole(AppRoles.Admin)]
     [EndpointSummary("Edit a registered company name or ownership")]
     public async Task<ActionResult<Lookup>> UpdateCompany(long id, MasterRequest request, CancellationToken ct)
     {
@@ -42,6 +46,7 @@ public sealed class OperationsController(IOperationsService service) : Controlle
         return result is null ? NotFound() : Ok(result);
     }
     [HttpPut("masters/machines/{id:long}")]
+    [RequireRole(AppRoles.Admin)]
     [EndpointSummary("Edit a registered vehicle name, owner, measurement or starting date")]
     public async Task<ActionResult<Lookup>> UpdateMachine(long id, MasterRequest request, CancellationToken ct)
     {
@@ -49,22 +54,29 @@ public sealed class OperationsController(IOperationsService service) : Controlle
         return result is null ? NotFound() : Ok(result);
     }
     [HttpPut("masters/persons/{id:long}")]
+    [RequireRole(AppRoles.Admin)]
     public async Task<ActionResult<Lookup>> UpdatePerson(long id,MasterRequest request,CancellationToken ct){var result=await service.UpdatePerson(id,request,ct);return result is null?NotFound():Ok(result);}
     [HttpPut("masters/projects/{id:long}")]
+    [RequireRole(AppRoles.Admin)]
     public async Task<ActionResult<Lookup>> UpdateProject(long id,MasterRequest request,CancellationToken ct){var result=await service.UpdateProject(id,request,ct);return result is null?NotFound():Ok(result);}
     [HttpPut("masters/locations/{id:long}")]
+    [RequireRole(AppRoles.Admin)]
     public async Task<ActionResult<Lookup>> UpdateLocation(long id,MasterRequest request,CancellationToken ct){var result=await service.UpdateLocation(id,request,ct);return result is null?NotFound():Ok(result);}
     [HttpDelete("masters/companies/{id:long}")]
+    [RequireRole(AppRoles.Admin)]
     [EndpointSummary("Deactivate a registered company while preserving historical records")]
     public async Task<ActionResult> DeleteCompany(long id, CancellationToken ct)
         => await service.DeactivateCompany(id,ct) ? NoContent() : NotFound();
     [HttpDelete("masters/machines/{id:long}")]
+    [RequireRole(AppRoles.Admin)]
     [EndpointSummary("Deactivate a registered vehicle while preserving historical records")]
     public async Task<ActionResult> DeleteMachine(long id, CancellationToken ct)
         => await service.DeactivateMachine(id,ct) ? NoContent() : NotFound();
     [HttpDelete("masters/persons/{id:long}")]
+    [RequireRole(AppRoles.Admin)]
     public async Task<ActionResult> DeletePerson(long id,CancellationToken ct)=>await service.DeactivatePerson(id,ct)?NoContent():NotFound();
     [HttpPut("masters/persons/{id:long}/documents/{documentType}")]
+    [RequireRole(AppRoles.Admin)]
     [RequestSizeLimit(10_500_000)]
     [EndpointSummary("Upload or replace an optional staff Aadhaar, bank or PAN image")]
     public async Task<ActionResult<PersonDocumentResponse>> SavePersonDocument(long id, string documentType, IFormFile image, CancellationToken ct)
@@ -73,18 +85,24 @@ public sealed class OperationsController(IOperationsService service) : Controlle
         await using var stream = image.OpenReadStream();
         await using var memory = new MemoryStream();
         await stream.CopyToAsync(memory, ct);
-        return Ok(await service.SavePersonDocument(id, documentType, image.FileName, image.ContentType, memory.ToArray(), ct));
+        var result = await service.SavePersonDocument(id, documentType, image.FileName, image.ContentType, memory.ToArray(), ct);
+        await audit.Write(RequestIdentity.Get(HttpContext)?.Id, "SENSITIVE_STAFF_DOCUMENT_ACCESS", id, ct);
+        return Ok(result);
     }
     [HttpGet("masters/persons/{id:long}/documents/{documentType}")]
+    [RequireRole(AppRoles.Admin)]
     [EndpointSummary("Download a staff Aadhaar, bank or PAN image")]
     public async Task<IActionResult> GetPersonDocument(long id, string documentType, CancellationToken ct)
     {
         var image = await service.GetPersonDocument(id, documentType, ct);
+        await audit.Write(RequestIdentity.Get(HttpContext)?.Id, "SENSITIVE_STAFF_DOCUMENT_ACCESS", id, ct);
         return image is null ? NotFound() : File(image.Value.Data, image.Value.ContentType, image.Value.FileName);
     }
     [HttpDelete("masters/projects/{id:long}")]
+    [RequireRole(AppRoles.Admin)]
     public async Task<ActionResult> DeleteProject(long id,CancellationToken ct)=>await service.DeactivateProject(id,ct)?NoContent():NotFound();
     [HttpDelete("masters/locations/{id:long}")]
+    [RequireRole(AppRoles.Admin)]
     public async Task<ActionResult> DeleteLocation(long id,CancellationToken ct)=>await service.DeactivateLocation(id,ct)?NoContent():NotFound();
     [HttpGet("dpr")]
     [EndpointSummary("Load a project's daily DPR")]
@@ -113,10 +131,12 @@ public sealed class OperationsController(IOperationsService service) : Controlle
         return result is null ? NotFound() : Ok(result);
     }
     [HttpDelete("dpr/records/{id:long}")]
+    [RequireRole(AppRoles.Admin, AppRoles.Manager)]
     [EndpointSummary("Delete a draft DPR while protecting submitted and approved reports")]
     public async Task<ActionResult> DeleteStoredDpr(long id,CancellationToken ct)
         => await service.DeleteDpr(id,ct) ? NoContent() : NotFound();
     [HttpPost("dpr/{id:long}/images")]
+    [RequireRole(AppRoles.Admin, AppRoles.Manager, AppRoles.Recorder)]
     [RequestSizeLimit(10_500_000)]
     [EndpointSummary("Attach an image to a draft DPR")]
     public async Task<ActionResult<DprImageResponse>> AddDprImage(long id, IFormFile image, CancellationToken ct)
@@ -136,6 +156,7 @@ public sealed class OperationsController(IOperationsService service) : Controlle
         return image is null ? NotFound() : File(image.Value.Data,image.Value.ContentType,image.Value.FileName);
     }
     [HttpPut("dpr")]
+    [RequireRole(AppRoles.Admin, AppRoles.Manager, AppRoles.Recorder)]
     [EndpointSummary("Save a complete draft DPR, including own and external vehicles")]
     public async Task<ActionResult<DprResponse>> SaveDpr(SaveDprRequest request,CancellationToken ct) => Ok(await service.SaveDpr(request,ct));
 
@@ -157,6 +178,7 @@ public sealed class OperationsController(IOperationsService service) : Controlle
     }
 
     [HttpPost("diesel")]
+    [RequireRole(AppRoles.Admin, AppRoles.Manager, AppRoles.Recorder)]
     [EndpointSummary("Record diesel issued to a vehicle in a morning or night shift")]
     public async Task<ActionResult<DieselResponse>> Issue(DieselRequest request,CancellationToken ct)
     {
@@ -168,6 +190,7 @@ public sealed class OperationsController(IOperationsService service) : Controlle
     public async Task<ActionResult<StockResponse>> Stock(CancellationToken ct) => Ok(await service.Stock(ct));
 
     [HttpPost("diesel/restocks")]
+    [RequireRole(AppRoles.Admin, AppRoles.Manager, AppRoles.Recorder)]
     [EndpointSummary("Record a diesel delivery")]
     public async Task<ActionResult> Restock(RestockRequest request,CancellationToken ct)
     {

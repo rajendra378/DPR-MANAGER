@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using RoadWorks.Api.Contracts;
+using RoadWorks.Api.Middleware;
 using RoadWorks.Api.Services;
 
 namespace RoadWorks.Api.Controllers;
@@ -9,6 +10,7 @@ namespace RoadWorks.Api.Controllers;
 public sealed class VehicleRecordsController(IVehicleRecordsService service) : ControllerBase
 {
     [HttpPost]
+    [RequireRole(AppRoles.Admin, AppRoles.Manager, AppRoles.Recorder)]
     [EndpointSummary("Create a maintenance or rental-usage vehicle record")]
     public async Task<ActionResult<VehicleRecordResponse>> Create(VehicleRecordRequest request, CancellationToken ct)
     {
@@ -30,6 +32,7 @@ public sealed class VehicleRecordsController(IVehicleRecordsService service) : C
     }
 
     [HttpPut("{id:long}")]
+    [RequireRole(AppRoles.Admin, AppRoles.Manager, AppRoles.Recorder)]
     [EndpointSummary("Edit one vehicle maintenance or rental-usage record")]
     public async Task<ActionResult<VehicleRecordResponse>> Update(long id, VehicleRecordRequest request, CancellationToken ct)
     {

@@ -9,12 +9,17 @@ import { MasterRegisters } from './MasterRegisters';
 import { SmartReports } from './SmartReports';
 import { Expenses } from './Expenses';
 import { VehicleRecords } from './VehicleRecords';
+import { UserManagement } from './UserManagement';
+import type { AuthUser } from './operationsApi';
 const empty: Masters = { companies: [], machines: [], projects: [], locations: [], users: [], persons: [], vendors: [] };
 function Options({ items }: { items: Lookup[] }) { return <><option value="">Select…</option>{items.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}</>; }
 function Shifts() { return <><option value="MORNING">Morning</option><option value="NIGHT">Evening / Night</option></>; }
 
-export function App() {
-  const [page, setPage] = useState('Daily DPR');
+export function OperationsApp({ user, onLogout }: { user: AuthUser; onLogout: () => Promise<void> }) {
+  const pages = user.role === 'ADMIN'
+    ? ['Daily DPR', 'Diesel tab', 'Setup', 'Records', 'Expenses', 'Vehicle Records', 'AI Reports', 'User Management']
+    : ['Daily DPR', 'Diesel tab', 'Records', 'Expenses', 'Vehicle Records', 'AI Reports'];
+  const [page, setPage] = useState(pages[0]);
   const [masters, setMasters] = useState<Masters>(empty);
   const [dprTarget, setDprTarget] = useState<{ projectId: number; date: string } | null>(null);
   const [error, setError] = useState('');
@@ -23,28 +28,31 @@ export function App() {
     setLoading(true); setError('');
     try { setMasters(await api<Masters>('masters')); } catch (e) { setError((e as Error).message); } finally { setLoading(false); }
   }
+  const canWrite = user.role !== 'VIEWER';
+  useEffect(() => { if (!pages.includes(page)) setPage(pages[0]); }, [user.role, page]);
   useEffect(() => { void refresh(); }, []);
   return <div className="app-shell"><header className="site-header"><div className="site-brand"><div className="brand-mark">RW</div><div className="brand-copy"><strong>RoadWorks</strong><span>Fleet & DPR</span></div></div>
-    <nav className="main-navigation" aria-label="Main navigation">{['Daily DPR', 'Diesel tab', 'Setup', 'Records', 'Expenses', 'Vehicle Records', 'AI Reports'].map(item => <button key={item} title={item} className={`nav-item ${page === item ? 'active' : ''}`} onClick={() => {
+    <nav className="main-navigation" aria-label="Main navigation">{pages.map(item => <button key={item} title={item} className={`nav-item ${page === item ? 'active' : ''}`} onClick={() => {
       if (page === item) return;
       setPage(item);
-    }}><span className="nav-dot" />{item}</button>)}</nav><span className="user-pill site-user-pill">Fleet & diesel records</span></header>
-    <main className="main-content">{page !== 'Diesel tab' && <header className="topbar"><div><p className="eyebrow">Construction operations</p><h1>{page}</h1></div></header>}
+    }}><span className="nav-dot" />{item}</button>)}</nav><span className="user-pill site-user-pill">{user.username} · {user.role}</span><button type="button" className="header-logout" onClick={() => void onLogout()}>Sign out</button></header>
+    <main className="main-content">{page !== 'Diesel tab' && <header className="topbar"><div><p className="eyebrow">Construction operations</p><h1>{page}</h1><p className="signed-in-user">Signed in as <strong>{user.username}</strong> · {user.role}</p></div></header>}
       {error && <div role="alert" className="notice error">{error} <button onClick={() => void refresh()}>Retry connection</button></div>}
       {loading ? <p role="status">Loading companies and vehicles…</p> : !error && <>
         {!masters.users.length && page !== 'Stored DPRs' && <div className="notice">Add a recorder in Setup before saving operational records.</div>}
-        <div className={`page-view ${page === 'Daily DPR' ? 'active' : ''}`} aria-hidden={page !== 'Daily DPR'}><Dpr m={masters} onMastersChanged={refresh} target={dprTarget} /></div>
-        <div className={`page-view ${page === 'Diesel tab' ? 'active' : ''}`} aria-hidden={page !== 'Diesel tab'}><Diesel m={masters} /></div>
-        <div className={`page-view ${page === 'Setup' ? 'active' : ''}`} aria-hidden={page !== 'Setup'}><Setup m={masters} refresh={refresh} /></div>
-        <div className={`page-view ${page === 'Records' ? 'active' : ''}`} aria-hidden={page !== 'Records'}><StoredDprs machines={masters.machines} onEditReport={(projectId, date) => { setDprTarget({ projectId, date }); setPage('Daily DPR'); }} /></div>
-        <div className={`page-view ${page === 'Expenses' ? 'active' : ''}`} aria-hidden={page !== 'Expenses'}><Expenses m={masters} /></div>
-        <div className={`page-view ${page === 'Vehicle Records' ? 'active' : ''}`} aria-hidden={page !== 'Vehicle Records'}><VehicleRecords m={masters} /></div>
-        <div className={`page-view ${page === 'AI Reports' ? 'active' : ''}`} aria-hidden={page !== 'AI Reports'}><SmartReports /></div>
+        {page === 'Daily DPR' && <Dpr m={masters} onMastersChanged={refresh} target={dprTarget} readOnly={!canWrite} />}
+        {page === 'Diesel tab' && <Diesel m={masters} readOnly={!canWrite} />}
+        {page === 'Setup' && user.role === 'ADMIN' && <Setup m={masters} refresh={refresh} />}
+        {page === 'Records' && <StoredDprs machines={masters.machines} readOnly={!canWrite} onEditReport={canWrite ? (projectId, date) => { setDprTarget({ projectId, date }); setPage('Daily DPR'); } : undefined} />}
+        {page === 'Expenses' && <Expenses m={masters} readOnly={!canWrite} />}
+        {page === 'Vehicle Records' && <VehicleRecords m={masters} readOnly={!canWrite} />}
+        {page === 'AI Reports' && <SmartReports />}
+        {page === 'User Management' && user.role === 'ADMIN' && <UserManagement />}
       </>}
     </main></div>;
 }
 
-function Diesel({ m }: { m: Masters }) {
+function Diesel({ m, readOnly = false }: { m: Masters; readOnly?: boolean }) {
   const [date, setDate] = useState(today), [toDate, setToDate] = useState(today), [day, setDay] = useState<DieselRange | null>(null), [rangeExpanded, setRangeExpanded] = useState(true);
   const [recorder] = useState(m.users[0]?.id || 0), [delivery, setDelivery] = useState(''), [supplier, setSupplier] = useState('');
   const [busy, setBusy] = useState(false), [loading, setLoading] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
@@ -74,7 +82,7 @@ function Diesel({ m }: { m: Masters }) {
     <section className="panel diesel-range-results"><div className="registered-companies-actions"><button type="button" className="registered-companies-button" disabled={!day} onClick={() => setRangeExpanded(value => !value)}>Diesel details by date</button>{day && <button type="button" onClick={() => setRangeExpanded(value => !value)}>{rangeExpanded ? 'Collapse' : 'Expand'}</button>}</div>{day && rangeExpanded ? <div className="table-scroll"><table><thead><tr><th>Date</th><th>Opening stock</th><th>Morning</th><th>Evening / Night</th><th>Used diesel</th><th>Available stock</th></tr></thead><tbody>{day.days.map(item => <tr key={item.issueDate}><td>{item.issueDate}</td><td className="numeric">{litres(item.openingStockLitres)} L</td><td className="numeric">{litres(item.morningLitres)} L</td><td className="numeric">{litres(item.nightLitres)} L</td><td className="numeric">{litres(item.usedDieselLitres)} L</td><td className="numeric">{litres(item.availableStockLitres)} L</td></tr>)}</tbody><tfoot><tr><th>Range total</th><th className="numeric">{litres(day.openingStockLitres)} L</th><th className="numeric">{litres(day.morningLitres)} L</th><th className="numeric">{litres(day.nightLitres)} L</th><th className="numeric">{litres(day.usedDieselLitres)} L</th><th className="numeric">{litres(day.availableStockLitres)} L</th></tr></tfoot></table></div> : !day ? <p className="empty">Select the dates and click Get to load diesel details.</p> : null}</section>
     {!!day?.unknownLitres && <p className="notice">Shift not specified: {litres(day.unknownLitres)} L (included in daily total).</p>}
     <section className="panel diesel-vehicle-results"><div className="registered-companies-actions"><button type="button" className="registered-companies-button" disabled={!vehicleRange} onClick={() => setVehicleRangeExpanded(value => !value)}>Vehicle diesel details</button>{vehicleRange && <button type="button" onClick={() => setVehicleRangeExpanded(value => !value)}>{vehicleRangeExpanded ? 'Collapse' : 'Expand'}</button>}</div><div className="form-grid"><label>Vehicle<select value={vehicleId || ''} onChange={e => { setVehicleId(Number(e.target.value)); setVehicleRange(null); }}><Options items={m.machines.map(vehicle => ({ ...vehicle, name: `${vehicle.name} — ${m.companies.find(company => company.id === vehicle.companyId)?.name || ''}` }))} /></select></label><label>From date<input type="date" value={vehicleFromDate} onChange={e => { setVehicleFromDate(e.target.value); setVehicleRange(null); }} /></label><label>To date<input type="date" value={vehicleToDate} onChange={e => { setVehicleToDate(e.target.value); setVehicleRange(null); }} /></label><div className="filter-action"><button type="button" className="primary" disabled={vehicleRangeLoading || !vehicleId} onClick={() => void loadVehicleDiesel()}>{vehicleRangeLoading ? 'Loading...' : 'Get vehicle diesel'}</button></div></div>{vehicleRangeError && <p role="alert" className="notice error">{vehicleRangeError}</p>}{vehicleRange && vehicleRangeExpanded && <div className="table-scroll"><table><thead><tr><th>Date</th><th>Morning</th><th>Evening / Night</th><th>Total</th></tr></thead><tbody>{vehicleRange.days.map(item => <tr key={item.issueDate}><td>{item.issueDate}</td><td className="numeric">{litres(item.morningLitres)} L</td><td className="numeric">{litres(item.nightLitres)} L</td><td className="numeric">{litres(item.totalLitres)} L</td></tr>)}</tbody><tfoot><tr><th>Range total</th><th className="numeric">{litres(vehicleRange.morningLitres)} L</th><th className="numeric">{litres(vehicleRange.nightLitres)} L</th><th className="numeric">{litres(vehicleRange.totalLitres)} L</th></tr></tfoot></table></div>}</section>
-    <section className="panel"><h2>Record a diesel delivery</h2><form onSubmit={e => void save(e)}><fieldset disabled={busy || loading}><div className="form-grid"><label>Quantity (litres)<input type="number" min="0.001" step="0.001" required value={delivery} onChange={e => setDelivery(e.target.value)} /></label><label>Supplier<input maxLength={200} value={supplier} onChange={e => setSupplier(e.target.value)} /></label></div><p>Delivery date: {date}</p><button disabled={!recorder} className="primary">Save delivery</button></fieldset></form></section></div>;
+    {!readOnly && <section className="panel"><h2>Record a diesel delivery</h2><form onSubmit={e => void save(e)}><fieldset disabled={busy || loading}><div className="form-grid"><label>Quantity (litres)<input type="number" min="0.001" step="0.001" required value={delivery} onChange={e => setDelivery(e.target.value)} /></label><label>Supplier<input maxLength={200} value={supplier} onChange={e => setSupplier(e.target.value)} /></label></div><p>Delivery date: {date}</p><button disabled={!recorder} className="primary">Save delivery</button></fieldset></form></section>}</div>;
 }
 
 function Setup({ m, refresh }: { m: Masters; refresh: () => Promise<void> }) {

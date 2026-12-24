@@ -9,7 +9,7 @@ function Options({ items, blank = 'Select...' }: { items: Lookup[]; blank?: stri
 function Shifts() { return <><option value="MORNING">Morning</option><option value="NIGHT">Evening / Night</option></>; }
 const numberOrNull = (value: string) => value === '' ? null : Number(value);
 
-export function Dpr({ m, onMastersChanged, target }: { m: Masters; onMastersChanged?: () => Promise<void>; target?: { projectId: number; date: string } | null }) {
+export function Dpr({ m, onMastersChanged, target, readOnly = false }: { m: Masters; onMastersChanged?: () => Promise<void>; target?: { projectId: number; date: string } | null; readOnly?: boolean }) {
   const [date, setDate] = useState(today), [project, setProject] = useState(m.projects[0]?.id || 0), [recorder, setRecorder] = useState(m.users[0]?.id || 0);
   const [remarks, setRemarks] = useState(''), [rows, setRows] = useState<Row[]>([]), [status, setStatus] = useState('DRAFT');
   const [busy, setBusy] = useState(false), [loaded, setLoaded] = useState(false), [dirty, setDirty] = useState(false);
@@ -104,9 +104,9 @@ export function Dpr({ m, onMastersChanged, target }: { m: Masters; onMastersChan
   }
   return <form onSubmit={save} data-dirty={dirty}>
     <section className="panel"><div className="section-heading"><div><h2>Daily progress report</h2><p>Record readings once. Add all worked locations and company allocations to the same entry.</p></div><span className="badge">{status}</span></div>
-      <div className="form-grid"><label>Report date<input type="date" required value={date} disabled={busy} onChange={e => { if (e.target.value && canChange()) setDate(e.target.value); }} /></label>
-        <label>Project<select required value={project || ''} disabled={busy} onChange={e => { if (canChange()) setProject(Number(e.target.value)); }}><Options items={m.projects} /></select></label>
-        <label>Prepared by<select required value={recorder || ''} disabled={busy || status !== 'DRAFT'} onChange={e => { setRecorder(Number(e.target.value)); setDirty(true); }}><Options items={m.users} /></select></label></div>
+      <div className="form-grid"><label>Report date<input type="date" required value={date} disabled={busy || readOnly} onChange={e => { if (e.target.value && canChange()) setDate(e.target.value); }} /></label>
+        <label>Project<select required value={project || ''} disabled={busy || readOnly} onChange={e => { if (canChange()) setProject(Number(e.target.value)); }}><Options items={m.projects} /></select></label>
+        <label>Prepared by<select required value={recorder || ''} disabled={busy || readOnly || status !== 'DRAFT'} onChange={e => { setRecorder(Number(e.target.value)); setDirty(true); }}><Options items={m.users} /></select></label></div>
       <p>Enter each vehicle under the Morning or Evening/Night shift. Blank days/trips mean not recorded.</p>
       <p>Locations are dynamic: type the current chainage or place directly. Setup locations are only suggestions; they are not required.</p>
     </section>
@@ -114,9 +114,9 @@ export function Dpr({ m, onMastersChanged, target }: { m: Masters; onMastersChan
     {message && <p className="notice" role="status">{message}</p>}{busy && <p role="status">Loading or saving DPR...</p>}
     {dieselError && <p className="notice error" role="alert">Diesel totals unavailable: {dieselError}</p>}
     {!project && <p className="notice">Create a project in Setup to begin.</p>}
-    <fieldset disabled={busy || !loaded || status !== 'DRAFT'}>
+    <fieldset disabled={busy || readOnly || !loaded || status !== 'DRAFT'}>
       {['OWN', 'EXTERNAL'].map(type => <section className="panel" key={type}>
-        <div className="section-heading"><h2>{type === 'OWN' ? 'Our own vehicles' : 'Other companies’ vehicles / vendors'}</h2><button type="button" onClick={() => add(type)} disabled={!m.machines.some(v => type === 'OWN' ? company(v.id)?.type === 'OWN' : company(v.id)?.type !== 'OWN')}>+ Add vehicle entry</button></div>
+        <div className="section-heading"><h2>{type === 'OWN' ? 'Our own vehicles' : 'Other companies’ vehicles / vendors'}</h2><button type="button" onClick={() => add(type)} disabled={readOnly || !m.machines.some(v => type === 'OWN' ? company(v.id)?.type === 'OWN' : company(v.id)?.type !== 'OWN')}>+ Add vehicle entry</button></div>
         <datalist id={`dpr-locations-${project}`}>{locations.map(location => <option key={location.id} value={location.name} />)}</datalist>
         <div className="table-scroll"><table className="dpr-table"><thead><tr>{['Vehicle / Owner', 'Status', 'Period', 'Locations / Sections', 'Work description', 'S.R / C.R / Total', 'Days / Trips', 'Company allocations', 'Diesel (L) / Total', 'People', 'Remarks', ''].map((h, i) => <th key={i}>{h}</th>)}</tr></thead><tbody>
           {rows.map((r, i) => {
@@ -171,7 +171,7 @@ export function Dpr({ m, onMastersChanged, target }: { m: Masters; onMastersChan
           })}
         </tbody></table></div>{!rows.some(r => company(r.machineId)?.type === type) && <p className="empty">No entries. Add a vehicle above, or register one in Setup.</p>}
       </section>)}
-      <section className="panel"><label>Daily DPR images<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple onChange={e => { setSelectedImages(Array.from(e.target.files || [])); setDirty(true); }} /></label>{selectedImages.length > 0 && <p>{selectedImages.length} image{selectedImages.length === 1 ? '' : 's'} selected for upload.</p>}{attachedImages.length > 0 && <ul className="dpr-images-list">{attachedImages.map(image => <li key={image.id}><a href={`/api/dpr/images/${image.id}`} target="_blank" rel="noreferrer">{image.fileName}</a></li>)}</ul>}<label>Report remarks<textarea value={remarks} onChange={e => { setRemarks(e.target.value); setDirty(true); }} /></label><div className="section-heading"><p>{new Set(rows.map(r => r.machineId)).size} vehicles</p><button className="primary" disabled={!rows.length || !recorder}>Save daily DPR</button></div></section>
+      <section className="panel"><label>Daily DPR images<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple onChange={e => { setSelectedImages(Array.from(e.target.files || [])); setDirty(true); }} /></label>{selectedImages.length > 0 && <p>{selectedImages.length} image{selectedImages.length === 1 ? '' : 's'} selected for upload.</p>}{attachedImages.length > 0 && <ul className="dpr-images-list">{attachedImages.map(image => <li key={image.id}><a href={`/api/dpr/images/${image.id}`} target="_blank" rel="noreferrer">{image.fileName}</a></li>)}</ul>}<label>Report remarks<textarea value={remarks} onChange={e => { setRemarks(e.target.value); setDirty(true); }} /></label><div className="section-heading"><p>{new Set(rows.map(r => r.machineId)).size} vehicles</p><button className="primary" disabled={readOnly || !rows.length || !recorder}>Save daily DPR</button></div></section>
     </fieldset>
   </form>;
 }

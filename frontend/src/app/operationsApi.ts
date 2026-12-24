@@ -1,4 +1,9 @@
 export type Lookup = { id: number; name: string; type?: string; companyId?: number; projectId?: number; startDate?: string };
+export type AppRole = 'ADMIN' | 'MANAGER' | 'RECORDER' | 'VIEWER';
+export type AuthUser = { id: number; username: string; email: string | null; role: AppRole };
+export type AuthStatus = { setupRequired: boolean; bootstrapConfigured: boolean; authenticated: boolean; user: AuthUser | null; expiresAt: string | null };
+export type AuthSession = { user: AuthUser; expiresAt: string };
+export type ManagedUser = { id: number; username: string; email: string | null; role: AppRole; active: boolean; createdAt: string };
 export type PersonLookup = Lookup & { aadhaarNumber?: string; bankAccountNumber?: string; bankIfscCode?: string; panCardNumber?: string; aadhaarDocumentId?: number; bankDocumentId?: number; panCardDocumentId?: number };
 export type Masters = { companies: Lookup[]; machines: Lookup[]; projects: Lookup[]; locations: Lookup[]; users: Lookup[]; persons: Lookup[]; vendors: Lookup[] };
 export type WorkLocation = { locationId: number | null; endLocationId: number | null; side: string | null; shift: string | null; locationText: string | null; endLocationText: string | null };
@@ -22,8 +27,9 @@ export async function uploadPersonDocument(personId: number, documentType: Perso
 }
 export async function api<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
   const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
-  const response = await fetch(`/api/${path}`, { method, headers: body && !isFormData ? { 'Content-Type': 'application/json' } : undefined, body: body ? (isFormData ? body as FormData : JSON.stringify(body)) : undefined, signal });
+  const response = await fetch(`/api/${path}`, { method, credentials: 'same-origin', headers: body && !isFormData ? { 'Content-Type': 'application/json' } : undefined, body: body ? (isFormData ? body as FormData : JSON.stringify(body)) : undefined, signal });
   if (!response.ok) {
+    if (response.status === 401 && typeof window !== 'undefined' && !path.startsWith('auth/')) window.dispatchEvent(new CustomEvent('roadworks-session-expired'));
     const p = await response.json().catch(() => ({}));
     throw new ApiError(p.detail || (p.errors ? Object.values(p.errors).flat().join(' ') : p.title) || `Request failed (${response.status})`, response.status);
   }

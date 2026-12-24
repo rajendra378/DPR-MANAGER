@@ -18,6 +18,7 @@ $pgArgs = @('-X','-w','-v','ON_ERROR_STOP=1','-h',$parts['Host'],'-p',$parts['Po
 $testDb = 'roadworks_test_' + [Guid]::NewGuid().ToString('N').Substring(0,12)
 $migrationDb = $testDb + '_migration'
 $base = "http://localhost:$Port/api"
+$webSession = New-Object Microsoft.PowerShell.Commands.WebRequestSession
 $script:checks = 0
 function Assert($condition, [string]$message) { if (!$condition) { throw "FAILED: $message" }; $script:checks++; Write-Output "PASS: $message" }
 function Sql([string]$database,[string]$sql) {
@@ -29,28 +30,77 @@ function SqlFile([string]$database,[string]$file) {
     if ($LASTEXITCODE -ne 0) { throw "SQL file failed: $file" }
 }
 function Api([string]$path,[string]$method='GET',$body=$null) {
+    return ApiWith $webSession $path $method $body
+}
+function ApiWith($session,[string]$path,[string]$method='GET',$body=$null) {
     $args = @{ Uri="$base/$path"; Method=$method; UseBasicParsing=$true }
+    $args.WebSession=$session
     if ($null -ne $body) { $args.ContentType='application/json'; $args.Body=($body | ConvertTo-Json -Depth 20) }
     Invoke-RestMethod @args
 }
 function Reject([string]$path,[string]$method,$body,[int]$status,[string]$message) {
+    return RejectWith $webSession $path $method $body $status $message
+}
+function RejectWith($session,[string]$path,[string]$method,$body,[int]$status,[string]$message) {
     $actual=200
-    try { Api $path $method $body | Out-Null } catch { if ($_.Exception.Response) { $actual=[int]$_.Exception.Response.StatusCode } else { throw } }
+    try { ApiWith $session $path $method $body | Out-Null } catch { if ($_.Exception.Response) { $actual=[int]$_.Exception.Response.StatusCode } else { throw } }
     Assert ($actual -eq $status) "$message ($actual)"
 }
 $apiProcess = $null
 $testsPassed = $false
 $oldConnection = $env:ConnectionStrings__RoadWorks
 $oldEnvironment = $env:ASPNETCORE_ENVIRONMENT
+$oldBootstrapSecret = $env:Auth__BootstrapSecret
 try {
     Sql 'postgres' "CREATE DATABASE $testDb" | Out-Null
     SqlFile $testDb "$root/database/schema.sql"
     $env:ConnectionStrings__RoadWorks = "Host=$($parts['Host']);Port=$($parts['Port']);Database=$testDb;Username=$($parts['Username']);Password=$($parts['Password'])"
     $env:ASPNETCORE_ENVIRONMENT = 'Development'
+    $env:Auth__BootstrapSecret = 'test-bootstrap-secret'
     $apiProcess = Start-Process dotnet -ArgumentList @("$root/backend/RoadWorks.Api/bin/Debug/net11.0/RoadWorks.Api.dll",'--urls',"http://localhost:$Port") -WorkingDirectory "$root/backend/RoadWorks.Api" -WindowStyle Hidden -PassThru -RedirectStandardOutput "$runtime/api-out.log" -RedirectStandardError "$runtime/api-error.log"
     $ready=$false
     for($i=0;$i -lt 40;$i++) { try { Invoke-RestMethod "http://localhost:$Port/health" | Out-Null; $ready=$true; break } catch { Start-Sleep -Milliseconds 250 } }
     Assert $ready 'API starts'
+    $initialAuth=Api 'auth/status'
+    Assert ($initialAuth.setupRequired -and $initialAuth.bootstrapConfigured -and !$initialAuth.authenticated) 'First-admin setup is required when no active login account exists'
+    $firstAdmin=Api 'auth/bootstrap' 'POST' @{bootstrapSecret='test-bootstrap-secret';username='bootstrap-admin';email='bootstrap-admin@example.com';password='TestAdmin123!'}
+    Assert ($firstAdmin.role -eq 'ADMIN' -and $firstAdmin.username -eq 'bootstrap-admin') 'First Admin bootstrap creates an Admin without returning a password'
+    $completedAuth=Api 'auth/status'
+    Assert (!$completedAuth.setupRequired) 'First-admin setup disables after the first Admin is created'
+    $login=Api 'auth/login' 'POST' @{identifier='bootstrap-admin';password='TestAdmin123!'}
+    Assert ($login.user.role -eq 'ADMIN' -and $login.user.username -eq 'bootstrap-admin') 'Admin login creates an authenticated session'
+    $currentSession=Api 'auth/session'
+    Assert ($currentSession.user.id -eq $firstAdmin.id) 'Authenticated session endpoint returns the current user only'
+    Reject 'auth/login' 'POST' @{identifier='bootstrap-admin';password='wrong-password'} 401 'Failed login returns a generic authentication error'
+    $additionalAdmin=Api 'users' 'POST' @{username='second-admin';email='second-admin@example.com';password='SecondAdmin123!';role='ADMIN'}
+    $managerAccount=Api 'users' 'POST' @{username='manager-user';email='manager@example.com';password='Manager123!';role='MANAGER'}
+    $recorderAccount=Api 'users' 'POST' @{username='recorder-user';email='recorder@example.com';password='Recorder123!';role='RECORDER'}
+    $viewerAccount=Api 'users' 'POST' @{username='viewer-user';email='viewer@example.com';password='Viewer123!';role='VIEWER'}
+    $managedUsers=Api 'users'
+    Assert (@($managedUsers | Where-Object role -eq 'ADMIN').Count -eq 2 -and @($managedUsers | Where-Object role -eq 'MANAGER').Count -eq 1 -and @($managedUsers | Where-Object role -eq 'RECORDER').Count -eq 1 -and @($managedUsers | Where-Object role -eq 'VIEWER').Count -eq 1) 'Admin can create every supported role, including another Admin'
+    $managerSession=New-Object Microsoft.PowerShell.Commands.WebRequestSession
+    ApiWith $managerSession 'auth/login' 'POST' @{identifier='manager-user';password='Manager123!'} | Out-Null
+    RejectWith $managerSession 'users' 'GET' $null 403 'Manager cannot access user management'
+    $recorderSession=New-Object Microsoft.PowerShell.Commands.WebRequestSession
+    ApiWith $recorderSession 'auth/login' 'POST' @{identifier='recorder-user';password='Recorder123!'} | Out-Null
+    RejectWith $recorderSession 'masters/companies' 'POST' @{name='Not allowed';type='OWN'} 403 'Recorder cannot administer Setup masters'
+    RejectWith $recorderSession 'masters/persons/999999/documents/AADHAAR' 'GET' $null 403 'Recorder cannot access sensitive staff documents'
+    $viewerSession=New-Object Microsoft.PowerShell.Commands.WebRequestSession
+    ApiWith $viewerSession 'auth/login' 'POST' @{identifier='viewer-user';password='Viewer123!'} | Out-Null
+    RejectWith $viewerSession 'expenses' 'POST' @{expenseDate='2026-12-22';category='Blocked';description='Blocked';amount=1} 403 'Viewer cannot create expenses'
+    RejectWith $viewerSession 'masters/companies' 'POST' @{name='Not allowed';type='OWN'} 403 'Viewer cannot create Setup masters'
+    RejectWith $viewerSession 'masters/persons/999999/documents/AADHAAR' 'GET' $null 403 'Viewer cannot access sensitive staff documents'
+    Api "users/$($additionalAdmin.id)/status" 'PUT' @{active=$false} | Out-Null
+    Reject "users/$($firstAdmin.id)/status" 'PUT' @{active=$false} 400 'The last active Admin cannot be deactivated'
+    Api "users/$($additionalAdmin.id)/status" 'PUT' @{active=$true} | Out-Null
+    Api "users/$($viewerAccount.id)/status" 'PUT' @{active=$false} | Out-Null
+    RejectWith $viewerSession 'masters' 'GET' $null 401 'Inactive user sessions are rejected'
+    Api "users/$($viewerAccount.id)/status" 'PUT' @{active=$true} | Out-Null
+    ApiWith $managerSession 'auth/logout' 'POST' $null | Out-Null
+    RejectWith $managerSession 'masters' 'GET' $null 401 'Logout revokes the authenticated session'
+    $securityAuditCount=[int](Sql $testDb "SELECT count(*) FROM security_audit_log WHERE action IN ('LOGIN_SUCCESS','LOGIN_FAILURE','FIRST_ADMIN_CREATED','ADDITIONAL_ADMIN_CREATED','ROLE_CHANGED','USER_DEACTIVATED','LOGOUT')")
+    Write-Output "Security audit action count: $securityAuditCount"
+    Assert ($securityAuditCount -ge 7) 'Security actions are written to the audit log without credential data'
     $openapi = Invoke-RestMethod "http://localhost:$Port/openapi/v1.json"
     Assert ($null -ne $openapi.paths.'/api/dpr') 'OpenAPI describes DPR'
     Assert ($null -ne $openapi.paths.'/api/reports/generate') 'OpenAPI describes AI reports'
@@ -86,6 +136,8 @@ try {
     Assert ($expense.category -eq 'Materials' -and $expense.amount -eq 1250.50 -and $expense.projectName -eq 'Test road') 'Expense create persists fields and project label'
     $filteredExpenses=Api "expenses?fromDate=2026-12-01&toDate=2026-12-23&projectId=$($project.id)&category=Materials"
     Assert ($filteredExpenses.items.Count -eq 1 -and $filteredExpenses.totalAmount -eq 1250.50) 'Expense filters and total are correct'
+    $vendorFilteredExpenses=Api "expenses?fromDate=2026-12-01&toDate=2026-12-23&vendorOrPayee=Test%20supplier"
+    Assert ($vendorFilteredExpenses.items.Count -eq 1 -and $vendorFilteredExpenses.items[0].vendorOrPayee -eq 'Test supplier') 'Expense vendor/payee filter is correct'
     $editedExpense=Api "expenses/$($expense.id)" 'PUT' @{expenseDate='2026-12-22';projectId=$project.id;category='Materials';description='Road aggregate updated';amount=1300.50}
     $loadedExpense=Api "expenses/$($expense.id)"
     Assert ($editedExpense.description -eq 'Road aggregate updated' -and $loadedExpense.amount -eq 1300.50) 'Expense update and read are correct'
@@ -123,7 +175,7 @@ try {
     $rentalUsageReport=Api 'reports/generate' 'POST' @{prompt='Show rental usage by vehicle';fromDate='2026-12-01';toDate='2026-12-23';machineId=$vehicle.id}
     Assert ($rentalUsageReport.reportType -eq 'RENTAL_USAGE' -and $rentalUsageReport.rows.Count -eq 1 -and $rentalUsageReport.rows[0].rentalAmount -eq 1100) 'Rental usage report returns rental-period values'
     $masters=Api 'masters'
-    Assert ($masters.machines.Count -eq 2 -and $masters.users.Count -eq 1 -and ($masters.vendors | Where-Object id -eq $vendor.id).name -eq 'Test Vendor' -and ($masters.companies | Where-Object id -eq $vendorCompany.id).type -eq 'VENDOR') 'Master setup persists own/external/vendor companies, recorder and vendor'
+    Assert ($masters.machines.Count -eq 2 -and $masters.users.Count -ge 1 -and ($masters.vendors | Where-Object id -eq $vendor.id).name -eq 'Test Vendor' -and ($masters.companies | Where-Object id -eq $vendorCompany.id).type -eq 'VENDOR') 'Master setup persists own/external/vendor companies, recorder and vendor'
     $registeredCompanies=Api 'masters/companies'
     Assert (($registeredCompanies | Where-Object id -eq $own.id).name -eq 'Test Own') 'Registered company button endpoint returns active companies'
     $registeredMachines=Api 'masters/machines'
@@ -131,11 +183,11 @@ try {
     $tempVehicle=Api 'masters/machines' 'POST' @{name='TEMP-DELETE';type='HOURS';companyId=$own.id;startDate='2026-01-01'}
     $editedVehicle=Api "masters/machines/$($tempVehicle.id)" 'PUT' @{name='TEMP-EDITED';type='KM';companyId=$own.id;startDate='2026-02-01'}
     Assert ($editedVehicle.name -eq 'TEMP-EDITED' -and $editedVehicle.type -eq 'KM') 'Registered vehicle can be edited through the API'
-    $deletedVehicle=Invoke-WebRequest "http://localhost:5081/api/masters/machines/$($tempVehicle.id)" -Method Delete -UseBasicParsing
+    $deletedVehicle=Invoke-WebRequest "http://localhost:5081/api/masters/machines/$($tempVehicle.id)" -Method Delete -UseBasicParsing -WebSession $webSession
     Assert ($deletedVehicle.StatusCode -eq 204 -and ((Api 'masters/machines') | Where-Object id -eq $tempVehicle.id).Count -eq 0) 'Registered vehicle can be safely deactivated'
     $editedVendor=Api "masters/companies/$($vendorCompany.id)" 'PUT' @{name='Edited Vendor Company';type='VENDOR'}
     Assert ($editedVendor.name -eq 'Edited Vendor Company' -and $editedVendor.type -eq 'VENDOR') 'Registered company can be edited through the API'
-    $deletedVendor=Invoke-WebRequest "http://localhost:5081/api/masters/companies/$($vendorCompany.id)" -Method Delete -UseBasicParsing
+    $deletedVendor=Invoke-WebRequest "http://localhost:5081/api/masters/companies/$($vendorCompany.id)" -Method Delete -UseBasicParsing -WebSession $webSession
     Assert ($deletedVendor.StatusCode -eq 204 -and ((Api 'masters').companies | Where-Object id -eq $vendorCompany.id).Count -eq 0) 'Registered company can be safely deactivated'
     Reject 'masters/machines' 'POST' @{name='Bad';type='HOURS';companyId=999999} 400 'Invalid vehicle company rejected'
     Reject 'masters/recorders' 'POST' @{name='Test Recorder'} 409 'Duplicate recorder rejected'
@@ -153,7 +205,9 @@ try {
     $storedDetail=Api "dpr/records/$($saved.id)"
     Assert ($storedDetail.report.rows.Count -eq 2 -and $storedDetail.projectName -eq 'Test road' -and $storedDetail.machines.Count -eq 2) 'Stored report details include persisted work and display labels'
     Add-Type -AssemblyName System.Net.Http
-    $imageClient=New-Object System.Net.Http.HttpClient
+    $imageHandler=New-Object System.Net.Http.HttpClientHandler
+    $imageHandler.CookieContainer=$webSession.Cookies
+    $imageClient=New-Object System.Net.Http.HttpClient -ArgumentList $imageHandler
     $multipart=New-Object System.Net.Http.MultipartFormDataContent
     $imageBytes=[Text.Encoding]::UTF8.GetBytes('image fixture')
     $imageContent=New-Object System.Net.Http.ByteArrayContent -ArgumentList (, $imageBytes)
@@ -164,7 +218,7 @@ try {
     $imageMetadata=$imageResponse.Content.ReadAsStringAsync().Result | ConvertFrom-Json
     $imageDetail=Api "dpr/records/$($saved.id)"
     Assert ($imageDetail.report.images.Count -eq 1 -and $imageDetail.report.images[0].fileName -eq 'dpr-fixture.jpg') 'Stored DPR returns attached image metadata'
-    $imageDownload=Invoke-WebRequest "$base/dpr/images/$($imageMetadata.id)" -UseBasicParsing
+    $imageDownload=Invoke-WebRequest "$base/dpr/images/$($imageMetadata.id)" -UseBasicParsing -WebSession $webSession
     Assert ($imageDownload.StatusCode -eq 200 -and $imageDownload.Headers['Content-Type'] -like 'image/jpeg*') 'DPR image attachment can be downloaded'
     Assert ($null -eq $loaded.rows[0].endLocationId -and $loaded.rows[0].locationId -eq $location.id) 'Single location round-trips without an ending location'
     # Recreate the pre-range shape in this disposable database and verify the upgrade preserves existing point work.
@@ -240,10 +294,10 @@ try {
     Assert ((Api 'diesel?date=2026-12-22').totalLitres -eq 0) 'Empty date returns zero total'
     # Simultaneous issues must not overspend remaining stock (79.750 L).
     $jobs=1..2 | ForEach-Object { Start-Job -ScriptBlock {
-        param($url,$machineId,$userId)
-        try { Invoke-RestMethod "$url/diesel" -Method Post -ContentType 'application/json' -Body (@{issueDate='2026-12-22';machineId=$machineId;shift='MORNING';quantityLitres=50;issuedBy=$userId} | ConvertTo-Json) | Out-Null; return 201 }
+        param($url,$machineId,$userId,$username,$password)
+        try { $jobSession=New-Object Microsoft.PowerShell.Commands.WebRequestSession; Invoke-RestMethod "$url/auth/login" -Method Post -WebSession $jobSession -ContentType 'application/json' -Body (@{identifier=$username;password=$password} | ConvertTo-Json) | Out-Null; Invoke-RestMethod "$url/diesel" -Method Post -WebSession $jobSession -ContentType 'application/json' -Body (@{issueDate='2026-12-22';machineId=$machineId;shift='MORNING';quantityLitres=50;issuedBy=$userId} | ConvertTo-Json) | Out-Null; return 201 }
         catch { return [int]$_.Exception.Response.StatusCode }
-    } -ArgumentList $base,$vehicle.id,$user.id }
+    } -ArgumentList $base,$vehicle.id,$user.id,'bootstrap-admin','TestAdmin123!' }
     $codes=$jobs | Wait-Job | Receive-Job
     $jobs | Remove-Job
     Assert (($codes | Where-Object {$_ -eq 201}).Count -eq 1 -and ($codes | Where-Object {$_ -eq 400}).Count -eq 1) 'Concurrent issues cannot overdraw stock'
@@ -344,7 +398,7 @@ try {
     $dynamicRow.locations[0].locationText='';
     Reject 'dpr' 'PUT' $dynamicReport 400 'Empty dynamic location rejected'
     $dynamicRow.locations[0].locationText='41+250'
-    $deletedDraft=Invoke-WebRequest "$base/dpr/records/$($dynamicSaved.id)" -Method Delete -UseBasicParsing
+    $deletedDraft=Invoke-WebRequest "$base/dpr/records/$($dynamicSaved.id)" -Method Delete -UseBasicParsing -WebSession $webSession
     Assert ($deletedDraft.StatusCode -eq 204) 'Draft DPR can be deleted from Records'
     Reject "dpr/records/$($dynamicSaved.id)" 'GET' $null 404 'Deleted draft is removed from Records'
     $history=Api "dpr/records?date=2026-12-18&projectId=$($photoProject.id)"
@@ -417,4 +471,5 @@ try {
     $env:PGPASSWORD=$oldPassword
     $env:ConnectionStrings__RoadWorks=$oldConnection
     $env:ASPNETCORE_ENVIRONMENT=$oldEnvironment
+    $env:Auth__BootstrapSecret=$oldBootstrapSecret
 }
