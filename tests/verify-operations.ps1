@@ -71,6 +71,10 @@ try {
     Assert ($login.user.role -eq 'ADMIN' -and $login.user.username -eq 'bootstrap-admin') 'Admin login creates an authenticated session'
     $currentSession=Api 'auth/session'
     Assert ($currentSession.user.id -eq $firstAdmin.id) 'Authenticated session endpoint returns the current user only'
+    $anonymousSession=New-Object Microsoft.PowerShell.Commands.WebRequestSession
+    RejectWith $anonymousSession 'dashboard/summary' 'GET' $null 401 'Unauthenticated dashboard requests are rejected'
+    $emptyDashboard=Api 'dashboard/summary'
+    Assert ($emptyDashboard.todayDprCount -eq 0 -and $emptyDashboard.activeVehicleCount -eq 0 -and $emptyDashboard.dieselUsedTodayLitres -eq 0 -and $emptyDashboard.monthExpenseTotal -eq 0 -and $emptyDashboard.activeRentalUsageCount -eq 0 -and $emptyDashboard.maintenanceRecordsThisMonth -eq 0) 'Empty dashboard summary returns zero totals'
     Reject 'auth/login' 'POST' @{identifier='bootstrap-admin';password='wrong-password'} 401 'Failed login returns a generic authentication error'
     $additionalAdmin=Api 'users' 'POST' @{username='second-admin';email='second-admin@example.com';password='SecondAdmin123!';role='ADMIN'}
     $managerAccount=Api 'users' 'POST' @{username='manager-user';email='manager@example.com';password='Manager123!';role='MANAGER'}
@@ -87,6 +91,8 @@ try {
     RejectWith $recorderSession 'masters/persons/999999/documents/AADHAAR' 'GET' $null 403 'Recorder cannot access sensitive staff documents'
     $viewerSession=New-Object Microsoft.PowerShell.Commands.WebRequestSession
     ApiWith $viewerSession 'auth/login' 'POST' @{identifier='viewer-user';password='Viewer123!'} | Out-Null
+    $viewerDashboard=ApiWith $viewerSession 'dashboard/summary'
+    Assert ($viewerDashboard.todayDprCount -eq 0 -and $viewerDashboard.activeVehicleCount -eq 0) 'Viewer can read non-sensitive dashboard summary totals'
     RejectWith $viewerSession 'expenses' 'POST' @{expenseDate='2026-12-22';category='Blocked';description='Blocked';amount=1} 403 'Viewer cannot create expenses'
     RejectWith $viewerSession 'masters/companies' 'POST' @{name='Not allowed';type='OWN'} 403 'Viewer cannot create Setup masters'
     RejectWith $viewerSession 'masters/persons/999999/documents/AADHAAR' 'GET' $null 403 'Viewer cannot access sensitive staff documents'
@@ -104,6 +110,7 @@ try {
     $openapi = Invoke-RestMethod "http://localhost:$Port/openapi/v1.json"
     Assert ($null -ne $openapi.paths.'/api/dpr') 'OpenAPI describes DPR'
     Assert ($null -ne $openapi.paths.'/api/reports/generate') 'OpenAPI describes AI reports'
+    Assert ($null -ne $openapi.paths.'/api/dashboard/summary') 'OpenAPI describes dashboard summary'
     Reject 'reports/generate' 'POST' @{prompt='';fromDate='2026-12-01';toDate='2026-12-23'} 400 'AI report rejects an empty prompt'
     Reject 'reports/generate' 'POST' @{prompt='Show unsupported metrics';fromDate='2026-12-01';toDate='2026-12-23'} 400 'AI report rejects an unsupported prompt'
     Reject 'reports/generate' 'POST' @{prompt='Show diesel consumed by each vehicle';fromDate='2026-12-23';toDate='2026-12-01'} 400 'AI report rejects a reversed date range'
@@ -161,6 +168,14 @@ try {
     Reject 'vehicle-records' 'POST' @{recordType='RENTAL_USAGE';machineId=$hired.id;endDate='2026-12-23';rentalAmount=1} 400 'Rental record requires a vehicle starting date from Setup'
     $activeRental=Api 'vehicle-records' 'POST' @{recordType='RENTAL_USAGE';machineId=$vehicle.id;notes='Active rental'}
     Assert ($activeRental.endDate -eq $null -and $activeRental.registeredStartDate -eq '2026-12-20' -and $activeRental.rentalAmount -eq $null) 'Active rental allows null ending date and rental amount'
+    $dashboardExpectedDprs=[long](Sql $testDb 'SELECT count(*) FROM daily_reports WHERE report_date=CURRENT_DATE')
+    $dashboardExpectedVehicles=[long](Sql $testDb 'SELECT count(*) FROM machines m JOIN companies c USING(company_id) WHERE m.active AND c.active')
+    $dashboardExpectedDiesel=[decimal](Sql $testDb 'SELECT COALESCE(SUM(quantity_litres),0) FROM diesel_issues WHERE issue_date=CURRENT_DATE')
+    $dashboardExpectedExpenses=[decimal](Sql $testDb "SELECT COALESCE(SUM(amount),0) FROM expenses WHERE expense_date >= date_trunc('month',CURRENT_DATE)::date AND expense_date <= CURRENT_DATE")
+    $dashboardExpectedRentals=[long](Sql $testDb "SELECT count(*) FROM vehicle_records WHERE record_type='RENTAL_USAGE' AND end_date IS NULL")
+    $dashboardExpectedMaintenance=[long](Sql $testDb "SELECT count(*) FROM vehicle_records WHERE record_type='MAINTENANCE' AND start_date >= date_trunc('month',CURRENT_DATE)::date AND start_date <= CURRENT_DATE")
+    $dashboard=Api 'dashboard/summary'
+    Assert ($dashboard.todayDprCount -eq $dashboardExpectedDprs -and $dashboard.activeVehicleCount -eq $dashboardExpectedVehicles -and $dashboard.dieselUsedTodayLitres -eq $dashboardExpectedDiesel -and $dashboard.monthExpenseTotal -eq $dashboardExpectedExpenses -and $dashboard.activeRentalUsageCount -eq $dashboardExpectedRentals -and $dashboard.maintenanceRecordsThisMonth -eq $dashboardExpectedMaintenance) 'Dashboard summary matches server-side aggregates with populated data'
     $activeRecords=Api 'vehicle-records?activeRental=true'
     Assert ($activeRecords.items.Count -gt 0 -and (@($activeRecords.items | Where-Object { $_.id -eq $activeRental.id }).Count -eq 1) -and $activeRecords.activeRentalCount -ge 1) 'Vehicle records filter active rentals'
     $editedRental=Api "vehicle-records/$($rental.id)" 'PUT' @{recordType='RENTAL_USAGE';machineId=$vehicle.id;endDate='2026-12-24';rentalAmount=1100;notes='Updated rental fixture'}

@@ -4,6 +4,7 @@ export type AuthUser = { id: number; username: string; email: string | null; rol
 export type AuthStatus = { setupRequired: boolean; bootstrapConfigured: boolean; authenticated: boolean; user: AuthUser | null; expiresAt: string | null };
 export type AuthSession = { user: AuthUser; expiresAt: string };
 export type ManagedUser = { id: number; username: string; email: string | null; role: AppRole; active: boolean; createdAt: string };
+export type DashboardSummary = { asOfDate: string; monthStart: string; todayDprCount: number; activeVehicleCount: number; dieselUsedTodayLitres: number; monthExpenseTotal: number; activeRentalUsageCount: number; maintenanceRecordsThisMonth: number };
 export type PersonLookup = Lookup & { aadhaarNumber?: string; bankAccountNumber?: string; bankIfscCode?: string; panCardNumber?: string; aadhaarDocumentId?: number; bankDocumentId?: number; panCardDocumentId?: number };
 export type Masters = { companies: Lookup[]; machines: Lookup[]; projects: Lookup[]; locations: Lookup[]; users: Lookup[]; persons: Lookup[]; vendors: Lookup[] };
 export type WorkLocation = { locationId: number | null; endLocationId: number | null; side: string | null; shift: string | null; locationText: string | null; endLocationText: string | null };

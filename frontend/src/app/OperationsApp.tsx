@@ -10,6 +10,7 @@ import { SmartReports } from './SmartReports';
 import { Expenses } from './Expenses';
 import { VehicleRecords } from './VehicleRecords';
 import { UserManagement } from './UserManagement';
+import { DashboardSummary } from './DashboardSummary';
 import type { AuthUser } from './operationsApi';
 const empty: Masters = { companies: [], machines: [], projects: [], locations: [], users: [], persons: [], vendors: [] };
 function Options({ items }: { items: Lookup[] }) { return <><option value="">Select…</option>{items.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}</>; }
@@ -36,7 +37,7 @@ export function OperationsApp({ user, onLogout }: { user: AuthUser; onLogout: ()
       if (page === item) return;
       setPage(item);
     }}><span className="nav-dot" />{item}</button>)}</nav><span className="user-pill site-user-pill">{user.username} · {user.role}</span><button type="button" className="header-logout" onClick={() => void onLogout()}>Sign out</button></header>
-    <main className="main-content">{page !== 'Diesel tab' && <header className="topbar"><div><p className="eyebrow">Construction operations</p><h1>{page}</h1><p className="signed-in-user">Signed in as <strong>{user.username}</strong> · {user.role}</p></div></header>}
+    <main className="main-content">{page !== 'Diesel tab' && <header className="topbar"><div><p className="eyebrow">Construction operations</p><h1>{page}</h1><p className="signed-in-user">Signed in as <strong>{user.username}</strong> · {user.role}</p></div></header>}<DashboardSummary />
       {error && <div role="alert" className="notice error">{error} <button onClick={() => void refresh()}>Retry connection</button></div>}
       {loading ? <p role="status">Loading companies and vehicles…</p> : !error && <>
         {!masters.users.length && page !== 'Stored DPRs' && <div className="notice">Add a recorder in Setup before saving operational records.</div>}

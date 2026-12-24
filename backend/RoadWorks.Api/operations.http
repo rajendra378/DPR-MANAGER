@@ -1,5 +1,8 @@
 @baseUrl = http://localhost:5000
 
+### Read dashboard summary cards (requires an authenticated session cookie)
+GET {{baseUrl}}/api/dashboard/summary
+
 ### Generate a safe diesel-by-vehicle report
 POST {{baseUrl}}/api/reports/generate
 Content-Type: application/json
