@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api, today } from './operationsApi';
 import type { Lookup, Masters } from './operationsApi';
+import { csvFileName, downloadCsv } from './csvExport';
 
 type Expense = {
   id: number;
@@ -25,7 +26,7 @@ export function Expenses({ m, readOnly = false }: { m: Masters; readOnly?: boole
   const [vendorOrPayee, setVendorOrPayee] = useState(''), [paymentMethod, setPaymentMethod] = useState(''), [receiptReference, setReceiptReference] = useState(''), [notes, setNotes] = useState('');
   const [filterFromDate, setFilterFromDate] = useState(''), [filterToDate, setFilterToDate] = useState(''), [filterProjectId, setFilterProjectId] = useState(''), [filterCategory, setFilterCategory] = useState(''), [filterVendorOrPayee, setFilterVendorOrPayee] = useState('');
   const [result, setResult] = useState<ExpenseList | null>(null), [editingId, setEditingId] = useState<number | null>(null);
-  const [loading, setLoading] = useState(false), [saving, setSaving] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
+  const [loading, setLoading] = useState(false), [saving, setSaving] = useState(false), [exporting, setExporting] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
 
   async function loadExpenses() {
     setLoading(true); setError('');
@@ -56,6 +57,17 @@ export function Expenses({ m, readOnly = false }: { m: Masters; readOnly?: boole
       setMessage(editingId ? 'Expense updated.' : 'Expense saved.'); resetForm(); await loadExpenses();
     } catch (e) { setError((e as Error).message); } finally { setSaving(false); }
   }
+  function exportExpenses() {
+    if (!result || result.items.length === 0) { setMessage('There are no expenses matching the current filters to export.'); return; }
+    setExporting(true); setMessage('');
+    const rows = [
+      ['Expense date', 'Project', 'Category', 'Description', 'Amount', 'Vendor/payee', 'Payment method', 'Receipt reference', 'Notes'],
+      ...result.items.map(expense => [expense.expenseDate, expense.projectName || 'General', expense.category, expense.description, currency(expense.amount), expense.vendorOrPayee || '—', expense.paymentMethod || '—', expense.receiptReference || '—', expense.notes || '—'])
+    ];
+    const fileName = filterFromDate && filterToDate ? csvFileName('expenses', filterFromDate, filterToDate) : 'expenses-filtered.csv';
+    downloadCsv(fileName, rows);
+    setMessage(`Expenses CSV exported as ${fileName}.`); setExporting(false);
+  }
 
   return <>
     <section className="panel expenses-panel"><div className="section-heading"><div><h2>{editingId ? 'Edit expense' : 'Record an expense'}</h2><p>Track project or general expenses. Deletion is not enabled because this application has no authorization workflow for safe deletes.</p></div></div>
@@ -72,7 +84,7 @@ export function Expenses({ m, readOnly = false }: { m: Masters; readOnly?: boole
       <div className="expense-form-actions"><button className="primary" disabled={saving || readOnly}>{saving ? 'Saving...' : editingId ? 'Update expense' : 'Save expense'}</button>{editingId && <button type="button" disabled={saving || readOnly} onClick={resetForm}>Cancel edit</button>}</div></fieldset></form>
       {error && <p className="notice error" role="alert">{error}</p>}{message && <p className="notice" role="status">{message}</p>}
     </section>
-    <section className="panel expenses-list-panel"><div className="section-heading"><div><h2>Expenses</h2><p>Filter saved expenses by date, project, category or vendor/payee.</p></div><button type="button" onClick={() => void loadExpenses()}>{loading ? 'Loading...' : 'Apply filters'}</button></div>
+    <section className="panel expenses-list-panel"><div className="section-heading"><div><h2>Expenses</h2><p>Filter saved expenses by date, project, category or vendor/payee.</p></div><div className="smart-report-actions"><button type="button" onClick={() => void loadExpenses()}>{loading ? 'Loading...' : 'Apply filters'}</button><button type="button" disabled={exporting} onClick={exportExpenses}>{exporting ? 'Preparing...' : 'Export CSV'}</button></div></div>
       <div className="form-grid expense-filters"><label>From date<input type="date" value={filterFromDate} onChange={e => setFilterFromDate(e.target.value)} /></label><label>To date<input type="date" value={filterToDate} onChange={e => setFilterToDate(e.target.value)} /></label><label>Project<select value={filterProjectId} onChange={e => setFilterProjectId(e.target.value)}><option value="">All projects</option>{m.projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label><label>Category<input value={filterCategory} onChange={e => setFilterCategory(e.target.value)} placeholder="Search category" /></label><label>Vendor / payee<input value={filterVendorOrPayee} onChange={e => setFilterVendorOrPayee(e.target.value)} placeholder="Search vendor or payee" /></label></div>
       <p className="expense-total"><strong>Total filtered expense: {currency(result?.totalAmount || 0)}</strong></p>
       {result && result.items.length ? <div className="table-scroll"><table className="expenses-table"><thead><tr><th>Date</th><th>Project</th><th>Category</th><th>Description</th><th>Amount</th><th>Vendor / payee</th><th>Payment</th><th>Receipt</th>{!readOnly && <th>Edit</th>}</tr></thead><tbody>{result.items.map(expense => <tr key={expense.id}><td>{expense.expenseDate}</td><td>{expense.projectName || 'General'}</td><td>{expense.category}</td><td className="preserve-text">{expense.description}{expense.notes && <small className="block">{expense.notes}</small>}</td><td className="numeric">{currency(expense.amount)}</td><td>{expense.vendorOrPayee || '—'}</td><td>{expense.paymentMethod || '—'}</td><td>{expense.receiptReference || '—'}</td>{!readOnly && <td><button type="button" onClick={() => edit(expense)}>Edit</button></td>}</tr>)}</tbody></table></div> : <p className="empty">{result ? 'No expenses found for these filters.' : 'Loading expenses...'}</p>}

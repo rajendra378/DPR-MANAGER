@@ -11,6 +11,7 @@ import { Expenses } from './Expenses';
 import { VehicleRecords } from './VehicleRecords';
 import { UserManagement } from './UserManagement';
 import { DashboardSummary } from './DashboardSummary';
+import { csvFileName, downloadCsv } from './csvExport';
 import type { AuthUser } from './operationsApi';
 const empty: Masters = { companies: [], machines: [], projects: [], locations: [], users: [], persons: [], vendors: [] };
 function Options({ items }: { items: Lookup[] }) { return <><option value="">Select…</option>{items.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}</>; }
@@ -56,7 +57,7 @@ export function OperationsApp({ user, onLogout }: { user: AuthUser; onLogout: ()
 function Diesel({ m, readOnly = false }: { m: Masters; readOnly?: boolean }) {
   const [date, setDate] = useState(today), [toDate, setToDate] = useState(today), [day, setDay] = useState<DieselRange | null>(null), [rangeExpanded, setRangeExpanded] = useState(true);
   const [recorder] = useState(m.users[0]?.id || 0), [delivery, setDelivery] = useState(''), [supplier, setSupplier] = useState('');
-  const [busy, setBusy] = useState(false), [loading, setLoading] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false), [loading, setLoading] = useState(false), [exporting, setExporting] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
   const [vehicleId, setVehicleId] = useState(m.machines[0]?.id || 0), [vehicleFromDate, setVehicleFromDate] = useState(today), [vehicleToDate, setVehicleToDate] = useState(today), [vehicleRange, setVehicleRange] = useState<DieselVehicleRange | null>(null), [vehicleRangeExpanded, setVehicleRangeExpanded] = useState(true), [vehicleRangeLoading, setVehicleRangeLoading] = useState(false), [vehicleRangeError, setVehicleRangeError] = useState('');
   async function loadDiesel() {
     setLoading(true); setError('');
@@ -77,7 +78,24 @@ function Diesel({ m, readOnly = false }: { m: Masters; readOnly?: boolean }) {
       setMessage('Diesel delivery saved.'); await loadDiesel();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
-  return <div data-dirty={Boolean(delivery || supplier)}><section className="panel diesel-range-search"><h2>Diesel details by date</h2><p>Select one date or an inclusive date range, then click Get.</p><div className="form-grid">
+  async function exportDiesel() {
+    if (!day) { setMessage('Load a diesel date range before exporting.'); return; }
+    setExporting(true); setError(''); setMessage('');
+    try {
+      const days = await Promise.all(day.days.map(async item => ({ issueDate: item.issueDate, day: await api<DieselDay>(`diesel?date=${item.issueDate}`) })));
+      const issues = days.flatMap(item => item.day.issues.map(issue => ({ issue, issueDate: item.issueDate })));
+      if (!issues.length) { setMessage('There are no diesel records matching the current date range to export.'); return; }
+      const rows = [
+        ['Issue date', 'Vehicle', 'Company', 'Shift', 'Quantity in litres', 'Supplier', 'Recorder', 'Relevant notes'],
+        ...issues.map(({ issue, issueDate }) => [issueDate, issue.machineName, issue.companyName, issue.shift === 'MORNING' ? 'Morning' : issue.shift === 'NIGHT' ? 'Evening / Night' : 'Not specified', litres(issue.quantityLitres), '—', m.users.find(user => user.id === issue.issuedBy)?.name || (issue.issuedBy ? `User #${issue.issuedBy}` : 'Not recorded'), issue.remarks || '—'])
+      ];
+      const fileName = csvFileName('diesel-records', day.fromDate, day.toDate);
+      downloadCsv(fileName, rows);
+      setMessage(`Diesel CSV exported as ${fileName}.`);
+    } catch (e) { setError((e as Error).message); }
+    finally { setExporting(false); }
+  }
+  return <div data-dirty={Boolean(delivery || supplier)}><section className="panel diesel-range-search"><div className="section-heading"><div><h2>Diesel details by date</h2><p>Select one date or an inclusive date range, then click Get.</p></div><button type="button" disabled={!day || exporting} onClick={() => void exportDiesel()}>{exporting ? 'Preparing...' : 'Export CSV'}</button></div><div className="form-grid">
     <label>From date<input type="date" required value={date} disabled={busy} onChange={e => { if (e.target.value) { setDate(e.target.value); setDay(null); setMessage(''); } }} /></label><label>To date<input type="date" required value={toDate} disabled={busy} onChange={e => { if (e.target.value) { setToDate(e.target.value); setDay(null); setMessage(''); } }} /></label><div className="filter-action"><button type="button" className="primary" disabled={busy || loading} onClick={() => void loadDiesel()}>{loading ? 'Loading...' : 'Get'}</button></div></div></section>
     {error && <p className="notice error" role="alert">{error} <button onClick={() => void loadDiesel()}>Reload records</button></p>}{message && <p className="notice" role="status">{message}</p>}
     <section className="panel diesel-range-results"><div className="registered-companies-actions"><button type="button" className="registered-companies-button" disabled={!day} onClick={() => setRangeExpanded(value => !value)}>Diesel details by date</button>{day && <button type="button" onClick={() => setRangeExpanded(value => !value)}>{rangeExpanded ? 'Collapse' : 'Expand'}</button>}</div>{day && rangeExpanded ? <div className="table-scroll"><table><thead><tr><th>Date</th><th>Opening stock</th><th>Morning</th><th>Evening / Night</th><th>Used diesel</th><th>Available stock</th></tr></thead><tbody>{day.days.map(item => <tr key={item.issueDate}><td>{item.issueDate}</td><td className="numeric">{litres(item.openingStockLitres)} L</td><td className="numeric">{litres(item.morningLitres)} L</td><td className="numeric">{litres(item.nightLitres)} L</td><td className="numeric">{litres(item.usedDieselLitres)} L</td><td className="numeric">{litres(item.availableStockLitres)} L</td></tr>)}</tbody><tfoot><tr><th>Range total</th><th className="numeric">{litres(day.openingStockLitres)} L</th><th className="numeric">{litres(day.morningLitres)} L</th><th className="numeric">{litres(day.nightLitres)} L</th><th className="numeric">{litres(day.usedDieselLitres)} L</th><th className="numeric">{litres(day.availableStockLitres)} L</th></tr></tfoot></table></div> : !day ? <p className="empty">Select the dates and click Get to load diesel details.</p> : null}</section>

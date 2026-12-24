@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, litres, today } from './operationsApi';
 import type { Lookup, Report, DieselDay, VehicleDprHistory } from './operationsApi';
+import { csvFileName, downloadCsv } from './csvExport';
 
 type Summary = { id: number; reportDate: string; projectId: number; projectName: string; preparedByName: string; status: string; vehicleCount: number; updatedAt: string };
 type ReportPage = { items: Summary[]; totalCount: number; page: number; pageSize: number; projects: Lookup[] };
@@ -14,7 +15,7 @@ const reading = (value: number | null) => value === null ? 'Not recorded' : litr
 export function StoredDprs({ onEditReport, machines, readOnly = false }: { onEditReport?: (projectId: number, date: string) => void; machines: Lookup[]; readOnly?: boolean }) {
   const [date, setDate] = useState(''), [project, setProject] = useState(''), [page, setPage] = useState(1);
   const [projects, setProjects] = useState<Lookup[]>([]), [result, setResult] = useState<ReportPage | null>(null);
-  const [loading, setLoading] = useState(true), [error, setError] = useState(''), [refresh, setRefresh] = useState(0);
+  const [loading, setLoading] = useState(true), [exporting, setExporting] = useState(false), [error, setError] = useState(''), [exportMessage, setExportMessage] = useState(''), [refresh, setRefresh] = useState(0);
   const [selected, setSelected] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   useEffect(() => {
@@ -32,13 +33,43 @@ export function StoredDprs({ onEditReport, machines, readOnly = false }: { onEdi
     try { await api(`dpr/records/${id}`, 'DELETE'); setSelected(current => current === id ? null : current); setResult(current => current ? { ...current, items: current.items.filter(item => item.id !== id), totalCount: Math.max(0, current.totalCount - 1) } : current); }
     catch (e) { setError((e as Error).message); } finally { setDeletingId(null); }
   }
+  async function exportDprs() {
+    setExporting(true); setError(''); setExportMessage('');
+    try {
+      const query = new URLSearchParams({ page: '1', pageSize: '100' });
+      if (date) query.set('date', date);
+      if (project) query.set('projectId', project);
+      const first = await api<ReportPage>(`dpr/records?${query}`);
+      const pageCount = Math.ceil(first.totalCount / first.pageSize);
+      const pages = await Promise.all(Array.from({ length: Math.max(0, pageCount - 1) }, (_, index) => api<ReportPage>(`dpr/records?${new URLSearchParams({ page: String(index + 2), pageSize: '100', ...(date ? { date } : {}), ...(project ? { projectId: project } : {}) })}`)));
+      const summaries = [first, ...pages].flatMap(pageResult => pageResult.items);
+      if (!summaries.length) { setExportMessage('There are no Daily DPR records matching the current filters to export.'); return; }
+      const details = await Promise.all(summaries.map(summary => api<Detail>(`dpr/records/${summary.id}`)));
+      const rows = details.flatMap(detail => detail.report.rows.map(row => {
+        const machine = detail.machines.find(item => item.id === row.machineId);
+        const owner = detail.companies.find(item => item.id === machine?.companyId);
+        const locations = (row.locations || []).map(location => location.endLocationId || location.endLocationText
+          ? `Between ${locationName(detail.locations, location.locationId, location.locationText)} and ${locationName(detail.locations, location.endLocationId, location.endLocationText)}`
+          : `At ${locationName(detail.locations, location.locationId, location.locationText)}`);
+        const sides = (row.locations || []).map(location => location.side || 'Not specified');
+        const status = row.workStatus === 'BREAKDOWN' ? 'Breakdown (BD)' : row.workStatus === 'NO_WORK' ? 'No work' : 'Working';
+        return [detail.report.reportDate, detail.projectName, machine?.name || `Record #${row.machineId}`, owner?.name || 'Not recorded', status, shiftLabel(row.shift), locations.join(' | ') || 'Not recorded', sides.join(' | ') || 'Not specified', row.workDescription || 'Not recorded', reading(row.startingReading), reading(row.closingReading), row.workingDay ?? 'Not recorded', row.totalTrips ?? 'Not recorded', name(detail.persons, row.personId ?? row.engineerId ?? row.supervisorId), row.otherRemarks || 'No remarks'];
+      }));
+      const headers = ['Report date', 'Project', 'Vehicle', 'Company', 'Status', 'Period', 'Location', 'Road side', 'Work description', 'Starting reading', 'Closing reading', 'Working days', 'Trips', 'People', 'Remarks'];
+      const fileName = date ? csvFileName('daily-dpr', date, date) : 'daily-dpr-all-dates.csv';
+      downloadCsv(fileName, [headers, ...rows]);
+      setExportMessage(`Daily DPR CSV exported as ${fileName}.`);
+    } catch (e) { setError((e as Error).message); }
+    finally { setExporting(false); }
+  }
   return <>
-    <section className="panel"><div className="section-heading"><div><h2>Stored DPRs</h2><p>Review records retrieved from the database. This screen is read-only.</p></div><button type="button" onClick={() => { setSelected(null); setRefresh(r => r + 1); }}>Refresh saved records</button></div>
+    <section className="panel"><div className="section-heading"><div><h2>Stored DPRs</h2><p>Review records retrieved from the database. This screen is read-only.</p></div><div className="smart-report-actions"><button type="button" onClick={() => { setSelected(null); setRefresh(r => r + 1); }}>Refresh saved records</button><button type="button" disabled={exporting} onClick={() => void exportDprs()}>{exporting ? 'Preparing...' : 'Export CSV'}</button></div></div>
       <div className="form-grid"><label>DPR date (optional)<input type="date" value={date} onChange={e => { setDate(e.target.value); resetSelection(); }} /></label>
         <label>Project filter<select value={project} onChange={e => { setProject(e.target.value); resetSelection(); }}><option value="">All projects</option>{projects.map(p => <option value={p.id} key={p.id}>{p.name}</option>)}</select></label>
         <div className="filter-action"><button type="button" onClick={() => { setDate(''); setProject(''); resetSelection(); }}>Show all dates and projects</button></div></div>
       {loading && <p role="status">Loading saved DPRs...</p>}
       {error && <p role="alert" className="notice error">{error}</p>}
+      {exportMessage && <p className="notice success" role="status">{exportMessage}</p>}
       {result && <><p>{result.totalCount} saved report{result.totalCount === 1 ? '' : 's'}{date ? ` on ${dateLabel(date)}` : ''}.</p>
         {result.items.length ? <div className="table-scroll"><table><caption className="sr-only">Saved daily progress reports</caption><thead><tr><th>Date</th><th>Project</th><th>Status</th><th>Vehicles</th><th>Prepared by</th><th>Last saved</th><th>View</th></tr></thead><tbody>
           {result.items.map(r => <tr key={r.id} className={selected === r.id ? 'selected-record' : ''}><td>{dateLabel(r.reportDate)}</td><td>{r.projectName}</td><td>{r.status}</td><td>{r.vehicleCount}</td><td>{r.preparedByName}</td><td>{new Date(r.updatedAt).toLocaleString()}</td><td><button type="button" aria-label={`View DPR ${r.id} for ${r.projectName} on ${r.reportDate}`} onClick={() => setSelected(r.id)}>View DPR</button>{!readOnly && r.status === 'DRAFT' && <button type="button" disabled={deletingId === r.id} onClick={() => void deleteDpr(r.id, dateLabel(r.reportDate))}>{deletingId === r.id ? 'Deleting...' : 'Delete'}</button>}</td></tr>)}

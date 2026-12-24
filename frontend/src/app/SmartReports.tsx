@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { api, today } from './operationsApi';
+import { csvFileName, downloadCsv } from './csvExport';
 
 type ReportColumn = { key: string; label: string };
 type ReportResponse = {
@@ -27,17 +28,8 @@ function displayValue(value: unknown, key: string) {
   return String(value);
 }
 
-function csvCell(value: string) {
-  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
-}
-
-function reportFileSlug(report: ReportResponse) {
-  const title = (report.title || report.reportType).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-  return `${title || 'report'}-${report.fromDate}-to-${report.toDate}.csv`;
-}
-
-function reportCsv(report: ReportResponse) {
-  const lines = [
+function reportCsvRows(report: ReportResponse) {
+  return [
     ['Report title', report.title],
     ['Date range', `${report.fromDate} to ${report.toDate}`],
     ['Summary', report.summary],
@@ -45,7 +37,6 @@ function reportCsv(report: ReportResponse) {
     report.columns.map(column => column.label),
     ...report.rows.map(row => report.columns.map(column => displayValue(row[column.key], column.key)))
   ];
-  return `\uFEFF${lines.map(line => line.map(value => csvCell(String(value ?? ''))).join(',')).join('\r\n')}\r\n`;
 }
 
 export function SmartReports() {
@@ -67,16 +58,9 @@ export function SmartReports() {
 
   function exportCsv() {
     if (!report || report.rows.length === 0) { setExportMessage('There are no report rows to export.'); return; }
-    const blob = new Blob([reportCsv(report)], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = reportFileSlug(report);
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-    setExportMessage(`CSV exported as ${link.download}.`);
+    const fileName = csvFileName(report.title || report.reportType, report.fromDate, report.toDate);
+    downloadCsv(fileName, reportCsvRows(report));
+    setExportMessage(`CSV exported as ${fileName}.`);
   }
 
   const examples = [
