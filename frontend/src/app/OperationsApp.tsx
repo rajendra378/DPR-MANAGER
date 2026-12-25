@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 
 import { api, today, litres, uploadPersonDocument } from './operationsApi';
@@ -19,11 +19,15 @@ const empty: Masters = { companies: [], machines: [], projects: [], locations: [
 function Options({ items }: { items: Lookup[] }) { return <><option value="">Select…</option>{items.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}</>; }
 function Shifts() { return <><option value="MORNING">Morning</option><option value="NIGHT">Evening / Night</option></>; }
 
-export function OperationsApp({ user, onLogout }: { user: AuthUser; onLogout: () => Promise<void> }) {
+function LegacyOperationsApp({ user, onLogout }: { user: AuthUser; onLogout: () => Promise<void> }) {
   const pages = user.role === 'ADMIN'
     ? ['Daily DPR', 'Diesel tab', 'Setup', 'Records', 'Expenses', 'Labour Records', 'Vehicle Records', 'AI Reports', 'User Management']
     : ['Daily DPR', 'Diesel tab', 'Records', 'Expenses', 'Labour Records', 'Vehicle Records', 'AI Reports'];
+  const visiblePages = user.role === 'ADMIN' ? ['Daily DPR', 'Records', 'Setup', 'Expenses'] : ['Daily DPR', 'Records', 'Expenses'];
+  const morePages = pages.filter(item => !visiblePages.includes(item));
   const [page, setPage] = useState(pages[0]);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
   const [masters, setMasters] = useState<Masters>(empty);
   const [dprTarget, setDprTarget] = useState<{ projectId: number; date: string } | null>(null);
   const [error, setError] = useState('');
@@ -35,11 +39,69 @@ export function OperationsApp({ user, onLogout }: { user: AuthUser; onLogout: ()
   const canWrite = user.role !== 'VIEWER';
   useEffect(() => { if (!pages.includes(page)) setPage(pages[0]); }, [user.role, page]);
   useEffect(() => { void refresh(); }, []);
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const closeOnOutsideClick = (event: MouseEvent) => { if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) setMoreMenuOpen(false); };
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setMoreMenuOpen(false); };
+    document.addEventListener('mousedown', closeOnOutsideClick); document.addEventListener('keydown', closeOnEscape);
+    return () => { document.removeEventListener('mousedown', closeOnOutsideClick); document.removeEventListener('keydown', closeOnEscape); };
+  }, [moreMenuOpen]);
+  const navigate = (nextPage: string) => { if (page !== nextPage) setPage(nextPage); setMoreMenuOpen(false); };
+  const morePageActive = morePages.includes(page);
   return <div className="app-shell"><header className="site-header"><div className="site-brand"><div className="brand-mark">RW</div><div className="brand-copy"><strong>RoadWorks</strong><span>Fleet & DPR</span></div></div>
     <nav className="main-navigation" aria-label="Main navigation">{pages.map(item => <button key={item} title={item} className={`nav-item ${page === item ? 'active' : ''}`} onClick={() => {
       if (page === item) return;
       setPage(item);
     }}><span className="nav-dot" />{item}</button>)}</nav><span className="user-pill site-user-pill">{user.username} · {user.role}</span><button type="button" className="header-logout" onClick={() => void onLogout()}>Sign out</button></header>
+    <main className="main-content">{page !== 'Diesel tab' && <header className="topbar"><div><p className="eyebrow">Construction operations</p><h1>{page}</h1><p className="signed-in-user">Signed in as <strong>{user.username}</strong> · {user.role}</p></div></header>}{page === 'Records' && <DashboardSummary />}
+      {error && <div role="alert" className="notice error">{error} <button onClick={() => void refresh()}>Retry connection</button></div>}
+      {loading ? <p role="status">Loading companies and vehicles…</p> : !error && <>
+        {!masters.users.length && page !== 'Stored DPRs' && <div className="notice">Add a recorder in Setup before saving operational records.</div>}
+        {page === 'Daily DPR' && <Dpr m={masters} onMastersChanged={refresh} target={dprTarget} readOnly={!canWrite} />}
+        {page === 'Diesel tab' && <Diesel m={masters} readOnly={!canWrite} />}
+        {page === 'Setup' && user.role === 'ADMIN' && <SetupV2 m={masters} refresh={refresh} />}
+        {page === 'Records' && <StoredDprs machines={masters.machines} readOnly={!canWrite} onEditReport={canWrite ? (projectId, date) => { setDprTarget({ projectId, date }); setPage('Daily DPR'); } : undefined} />}
+        {page === 'Expenses' && <Expenses m={masters} readOnly={!canWrite} />}
+        {page === 'Labour Records' && <LabourRecords m={masters} readOnly={!canWrite} />}
+        {page === 'Vehicle Records' && <VehicleRecords m={masters} readOnly={!canWrite} />}
+        {page === 'AI Reports' && <SmartReports m={masters} />}
+        {page === 'User Management' && user.role === 'ADMIN' && <UserManagement />}
+      </>}
+    </main></div>;
+}
+
+export function OperationsApp({ user, onLogout }: { user: AuthUser; onLogout: () => Promise<void> }) {
+  const pages = user.role === 'ADMIN'
+    ? ['Daily DPR', 'Diesel tab', 'Setup', 'Records', 'Expenses', 'Labour Records', 'Vehicle Records', 'AI Reports', 'User Management']
+    : ['Daily DPR', 'Diesel tab', 'Records', 'Expenses', 'Labour Records', 'Vehicle Records', 'AI Reports'];
+  const visiblePages = user.role === 'ADMIN' ? ['Daily DPR', 'Records', 'Setup', 'Expenses'] : ['Daily DPR', 'Records', 'Expenses'];
+  const morePages = pages.filter(item => !visiblePages.includes(item));
+  const [page, setPage] = useState(pages[0]);
+  const [masters, setMasters] = useState<Masters>(empty);
+  const [dprTarget, setDprTarget] = useState<{ projectId: number; date: string } | null>(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+  async function refresh() {
+    setLoading(true); setError('');
+    try { setMasters(await api<Masters>('masters')); } catch (e) { setError((e as Error).message); } finally { setLoading(false); }
+  }
+  const canWrite = user.role !== 'VIEWER';
+  useEffect(() => { if (!pages.includes(page)) setPage(pages[0]); }, [user.role, page]);
+  useEffect(() => { void refresh(); }, []);
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const closeOnOutsideClick = (event: MouseEvent) => { if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) setMoreMenuOpen(false); };
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setMoreMenuOpen(false); };
+    document.addEventListener('mousedown', closeOnOutsideClick); document.addEventListener('keydown', closeOnEscape);
+    return () => { document.removeEventListener('mousedown', closeOnOutsideClick); document.removeEventListener('keydown', closeOnEscape); };
+  }, [moreMenuOpen]);
+  const navigate = (nextPage: string) => { if (page !== nextPage) setPage(nextPage); setMoreMenuOpen(false); };
+  const morePageActive = morePages.includes(page);
+  return <div className="app-shell"><header className="site-header"><div className="site-brand"><div className="brand-mark">RW</div><div className="brand-copy"><strong>RoadWorks</strong><span>Fleet & DPR</span></div></div>
+    <nav className="main-navigation" aria-label="Main navigation">{visiblePages.map(item => <button key={item} title={item} className={`nav-item ${page === item ? 'active' : ''}`} onClick={() => navigate(item)}><span className="nav-dot" />{item}</button>)}</nav>
+    <div className="more-navigation" ref={moreMenuRef}><button type="button" className={`header-menu-button ${morePageActive ? 'has-active' : ''}`} aria-label={moreMenuOpen ? 'Close more navigation' : 'Open more navigation'} aria-expanded={moreMenuOpen} aria-controls="more-navigation-panel" aria-haspopup="menu" onClick={() => setMoreMenuOpen(value => !value)}><span className="hamburger-icon" aria-hidden="true">☰</span><span>More</span>{morePageActive && <span className="menu-active-dot" aria-label="Active page in more navigation" />}</button>{moreMenuOpen && <div id="more-navigation-panel" className="more-navigation-panel" role="menu">{morePages.map(item => <button key={item} type="button" role="menuitem" title={item} className={`nav-item menu-nav-item ${page === item ? 'active' : ''}`} onClick={() => navigate(item)}><span className="nav-dot" />{item}</button>)}</div>}</div><span className="user-pill site-user-pill">{user.username} · {user.role}</span><button type="button" className="header-logout" onClick={() => void onLogout()}>Sign out</button></header>
     <main className="main-content">{page !== 'Diesel tab' && <header className="topbar"><div><p className="eyebrow">Construction operations</p><h1>{page}</h1><p className="signed-in-user">Signed in as <strong>{user.username}</strong> · {user.role}</p></div></header>}{page === 'Records' && <DashboardSummary />}
       {error && <div role="alert" className="notice error">{error} <button onClick={() => void refresh()}>Retry connection</button></div>}
       {loading ? <p role="status">Loading companies and vehicles…</p> : !error && <>
