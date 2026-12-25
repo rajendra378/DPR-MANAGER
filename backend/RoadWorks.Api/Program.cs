@@ -24,6 +24,7 @@ builder.Services.AddScoped<ILabourRecordsService, LabourRecordsService>();
 builder.Services.AddScoped<IOperationsService, OperationsService>();
 builder.Services.AddScoped<IReportsService, ReportsService>();
 builder.Services.AddScoped<IExpensesService, ExpensesService>();
+builder.Services.AddScoped<IReimbursementLedgerService, ReimbursementLedgerService>();
 builder.Services.AddScoped<IVehicleRecordsService, VehicleRecordsService>();
 builder.Services.AddDbContext<RoadWorksDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("RoadWorks")));

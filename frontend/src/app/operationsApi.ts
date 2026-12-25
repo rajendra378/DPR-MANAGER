@@ -33,6 +33,25 @@ export async function uploadExpenseReceipt(expenseId: number, file: File) {
   const data = new FormData(); data.append('file', file);
   return api<ExpenseReceipt>(`expenses/${expenseId}/receipt`, 'PUT', data);
 }
+export type ReimbursementAttachment = { id: number; expenseId: number | null; transferId: number | null; fileName: string; contentType: string; fileSize: number; createdAt: string };
+export type ReimbursementLedgerEntry = {
+  expenseId: number | null; transferId: number | null; date: string; personId: number; employeeName: string;
+  projectId: number | null; projectName: string | null; entryType: 'EMPLOYEE_SPENT' | 'COMPANY_TRANSFER'; description: string;
+  employeeSpent: number; companyTransfer: number; runningBalance: number; paymentMode: string | null; transactionDetails: string | null;
+  status: string; attachment: ReimbursementAttachment | null; receipt: ExpenseReceipt | null;
+};
+export type ReimbursementLedger = { items: ReimbursementLedgerEntry[]; employeeSpent: number; companyTransferred: number; balance: number; status: string };
+export type ReimbursementTransfer = { id: number; personId: number; employeeName: string; projectId: number | null; projectName: string | null; transferDate: string; amount: number; paymentMode: string; transactionDetails: string | null; notes: string | null; createdBy: number; createdAt: string; updatedAt: string; attachment: ReimbursementAttachment | null };
+export function reimbursementExpenseAttachmentUrl(expenseId: number) { return `/api/expenses/${expenseId}/reimbursement-attachment`; }
+export function reimbursementTransferAttachmentUrl(transferId: number) { return `/api/reimbursement-transfers/${transferId}/attachment`; }
+export async function uploadExpenseReimbursementAttachment(expenseId: number, file: File) {
+  const data = new FormData(); data.append('file', file);
+  return api<ReimbursementAttachment>(`expenses/${expenseId}/reimbursement-attachment`, 'PUT', data);
+}
+export async function uploadTransferReimbursementAttachment(transferId: number, file: File) {
+  const data = new FormData(); data.append('file', file);
+  return api<ReimbursementAttachment>(`reimbursement-transfers/${transferId}/attachment`, 'PUT', data);
+}
 export async function api<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
   const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
   const response = await fetch(`/api/${path}`, { method, credentials: 'same-origin', headers: body && !isFormData ? { 'Content-Type': 'application/json' } : undefined, body: body ? (isFormData ? body as FormData : JSON.stringify(body)) : undefined, signal });

@@ -144,6 +144,7 @@ try {
     $vehicle=Api 'masters/machines' 'POST' @{name='OWN-01';type='HOURS';companyId=$own.id;startDate='2026-12-20'}
     $hired=Api 'masters/machines' 'POST' @{name='EXT-02';type='KM';companyId=$external.id}
     $project=Api 'masters/projects' 'POST' @{name='Test road'}
+    $reimbursementProject=Api 'masters/projects' 'POST' @{name='Reimbursement road'}
     $location=Api 'masters/locations' 'POST' @{name='39+700';projectId=$project.id}
     $endLocation=Api 'masters/locations' 'POST' @{name='49+380';projectId=$project.id}
     Reject 'masters/locations' 'POST' @{name='39+1000';projectId=$project.id} 400 'Invalid chainage rejected'
@@ -203,6 +204,36 @@ try {
     Assert ($viewerReceipt.StatusCode -eq 200) 'Viewer can read an authorized expense receipt'
     RejectWith $viewerReceiptSession "expenses/$($expense.id)/receipt" 'PUT' $null 403 'Viewer cannot upload or replace expense receipts'
     RejectWith $anonymousSession "expenses/$($expense.id)/receipt" 'GET' $null 401 'Unauthenticated receipt access is rejected'
+    $employeeExpense=Api 'expenses' 'POST' @{expenseDate='2026-12-22';projectId=$reimbursementProject.id;paidByPersonId=$staff.id;category='Employee travel';description='Employee-paid site travel';amount=300;paymentMethod='CASH';receiptReference='TRAVEL-1'}
+    Assert ($employeeExpense.paidByPersonId -eq $staff.id -and $employeeExpense.paidByPersonName -eq 'General Staff') 'Expense can be linked to an employee without exposing sensitive staff details'
+    $beforeTransferLedger=Api "reimbursement-ledger?personId=$($staff.id)&projectId=$($reimbursementProject.id)&fromDate=2026-12-01&toDate=2026-12-31"
+    Assert ($beforeTransferLedger.employeeSpent -eq 300 -and $beforeTransferLedger.companyTransferred -eq 0 -and $beforeTransferLedger.balance -eq -300 -and $beforeTransferLedger.status -eq 'Company owes employee') 'Employee spending produces a company-owes balance before transfer'
+    $employeeAttachment=MultipartApi $webSession "expenses/$($employeeExpense.id)/reimbursement-attachment" $pdfReceiptBytes 'employee-proof.pdf' 'application/pdf'
+    Assert ($employeeAttachment.Status -eq 200) 'Employee expense accepts a protected reimbursement PDF attachment'
+    Reject 'reimbursement-transfers' 'POST' @{projectId=$reimbursementProject.id;transferDate='2026-12-23';amount=500;paymentMode='UPI'} 400 'Transfer requires an employee'
+    Reject 'reimbursement-transfers' 'POST' @{personId=$staff.id;projectId=$reimbursementProject.id;transferDate='2026-12-23';amount=0;paymentMode='UPI'} 400 'Transfer rejects a non-positive amount'
+    Reject 'reimbursement-transfers' 'POST' @{personId=$staff.id;projectId=$reimbursementProject.id;transferDate='2026-12-23';amount=500;paymentMode=''} 400 'Transfer requires a payment mode'
+    $transfer=Api 'reimbursement-transfers' 'POST' @{personId=$staff.id;projectId=$reimbursementProject.id;transferDate='2026-12-23';amount=500;paymentMode='UPI';transactionDetails='TX-500';notes='Employee settlement transfer'}
+    $advanceLedger=Api "reimbursement-ledger?personId=$($staff.id)&projectId=$($reimbursementProject.id)&fromDate=2026-12-01&toDate=2026-12-31"
+    Assert ($transfer.employeeName -eq 'General Staff' -and $advanceLedger.companyTransferred -eq 500 -and $advanceLedger.balance -eq 200 -and $advanceLedger.status -eq 'Advance available') 'A company transfer creates an available advance'
+    $secondEmployeeExpense=Api 'expenses' 'POST' @{expenseDate='2026-12-23';projectId=$reimbursementProject.id;paidByPersonId=$staff.id;category='Employee travel';description='Second employee-paid expense';amount=200;paymentMethod='UPI'}
+    $equalLedger=Api "reimbursement-ledger?personId=$($staff.id)&projectId=$($reimbursementProject.id)&fromDate=2026-12-01&toDate=2026-12-31"
+    Assert ($equalLedger.items.Count -eq 3 -and $equalLedger.employeeSpent -eq 500 -and $equalLedger.companyTransferred -eq 500 -and $equalLedger.balance -eq 0 -and $equalLedger.status -eq 'Equal' -and $equalLedger.items[-1].runningBalance -eq 0) 'One transfer can cover multiple expenses and settle the ledger exactly'
+    $thirdEmployeeExpense=Api 'expenses' 'POST' @{expenseDate='2026-12-24';projectId=$reimbursementProject.id;paidByPersonId=$staff.id;category='Employee travel';description='Third employee-paid expense';amount=200;paymentMethod='CASH'}
+    $owingLedger=Api "reimbursement-ledger?personId=$($staff.id)&projectId=$($reimbursementProject.id)&fromDate=2026-12-01&toDate=2026-12-31"
+    Assert ($owingLedger.employeeSpent -eq 700 -and $owingLedger.companyTransferred -eq 500 -and $owingLedger.balance -eq -200 -and $owingLedger.status -eq 'Company owes employee') 'Additional employee spending changes the cumulative balance to amount due'
+    Assert (@($owingLedger.items | Where-Object { $_.expenseId -eq $expense.id }).Count -eq 0 -and @($owingLedger.items | Where-Object { $_.expenseId -eq $employeeExpense.id -and $_.attachment.fileName -eq 'employee-proof.pdf' }).Count -eq 1) 'Unlinked expenses are excluded and linked attachments appear in the ledger'
+    $transferPdf=MultipartApi $webSession "reimbursement-transfers/$($transfer.id)/attachment" $pdfReceiptBytes 'transfer-proof.pdf' 'application/pdf'
+    $transferJpg=MultipartApi $webSession "reimbursement-transfers/$($transfer.id)/attachment" ([byte[]](0xFF,0xD8,0xFF,0xD9)) 'transfer-proof.jpg' 'image/jpeg'
+    $transferPng=MultipartApi $webSession "reimbursement-transfers/$($transfer.id)/attachment" ([byte[]](0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A)) 'transfer-proof.png' 'image/png'
+    $transferDoc=MultipartApi $webSession "reimbursement-transfers/$($transfer.id)/attachment" ([byte[]](0xD0,0xCF,0x11,0xE0,0xA1,0xB1,0x1A,0xE1)) 'transfer-proof.doc' 'application/msword'
+    $transferDocx=MultipartApi $webSession "reimbursement-transfers/$($transfer.id)/attachment" ([byte[]](0x50,0x4B,0x03,0x04,0x00,0x00)) 'transfer-proof.docx' 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    Assert ($transferPdf.Status -eq 200 -and $transferJpg.Status -eq 200 -and $transferPng.Status -eq 200 -and $transferDoc.Status -eq 200 -and $transferDocx.Status -eq 200) 'Company transfer accepts JPG, PNG, PDF, DOC and DOCX attachments'
+    $transferDownload=Invoke-WebRequest "http://localhost:$Port/api/reimbursement-transfers/$($transfer.id)/attachment" -UseBasicParsing -WebSession $webSession
+    Assert ($transferDownload.StatusCode -eq 200 -and $transferDownload.Headers['Content-Type'] -like 'application/vnd.openxmlformats-officedocument.wordprocessingml.document*') 'Authorized transfer attachment access returns the correct document type'
+    RejectWith $viewerReceiptSession 'reimbursement-transfers' 'POST' @{personId=$staff.id;transferDate='2026-12-24';amount=1;paymentMode='CASH'} 403 'Viewer cannot create company transfers'
+    RejectWith $viewerReceiptSession "reimbursement-transfers/$($transfer.id)/attachment" 'PUT' $null 403 'Viewer cannot upload transfer attachments'
+    RejectWith $anonymousSession 'reimbursement-ledger' 'GET' $null 401 'Unauthenticated reimbursement ledger access is rejected'
     $editedExpense=Api "expenses/$($expense.id)" 'PUT' @{expenseDate='2026-12-22';projectId=$project.id;category='Materials';description='Road aggregate updated';amount=1300.50}
     $loadedExpense=Api "expenses/$($expense.id)"
     Assert ($editedExpense.description -eq 'Road aggregate updated' -and $loadedExpense.amount -eq 1300.50) 'Expense update and read are correct'
@@ -461,7 +492,7 @@ try {
     Assert ($efficiencyReport.reportType -eq 'DIESEL_EFFICIENCY' -and $efficiencyReport.rows.Count -eq 1 -and $efficiencyReport.rows[0].totalLitres -eq 5 -and $efficiencyReport.rows[0].workingQuantity -eq 5 -and $efficiencyReport.rows[0].efficiency -eq 1) 'AI report calculates diesel efficiency from existing work and fuel readings'
     $salaryReport=Api 'reports/generate' 'POST' @{prompt='Show worker salary summary';fromDate='2026-12-01';toDate='2026-12-24'}
     Assert ($salaryReport.reportType -eq 'LABOUR_COST' -and $salaryReport.rows.Count -ge 1) 'AI report supports worker labour cost prompts'
-    $expenseSummary=Api 'reports/generate' 'POST' @{prompt='Show project expenses';fromDate='2026-12-01';toDate='2026-12-23'}
+    $expenseSummary=Api 'reports/generate' 'POST' @{prompt='Show project expenses';fromDate='2026-12-01';toDate='2026-12-23';projectId=$project.id}
     Assert ($expenseSummary.reportType -eq 'EXPENSE_SUMMARY' -and $expenseSummary.rows.Count -eq 1) 'AI report summarizes expenses from the expense register'
     $maintenanceSummary=Api 'reports/generate' 'POST' @{prompt='Show vehicle maintenance expenses';fromDate='2026-12-01';toDate='2026-12-23'}
     Assert ($maintenanceSummary.reportType -eq 'MAINTENANCE_COST' -and $maintenanceSummary.rows.Count -eq 1) 'AI report summarizes maintenance data'

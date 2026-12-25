@@ -22,11 +22,12 @@ public sealed class ExpensesService(NpgsqlDataSource source) : IExpensesService
         await using var connection = await source.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
         await EnsureProject(connection, transaction, clean.ProjectId, ct);
+        await EnsurePerson(connection, transaction, clean.PaidByPersonId, ct);
         await using var command = Command(connection, transaction, """
-            INSERT INTO expenses(expense_date,project_id,category,description,amount,vendor_or_payee,payment_method,receipt_reference,notes)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+            INSERT INTO expenses(expense_date,project_id,paid_by_person_id,category,description,amount,vendor_or_payee,payment_method,receipt_reference,notes)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
             RETURNING expense_id
-            """, clean.ExpenseDate!.Value, clean.ProjectId, clean.Category, clean.Description, clean.Amount,
+            """, clean.ExpenseDate!.Value, clean.ProjectId, clean.PaidByPersonId, clean.Category, clean.Description, clean.Amount,
             clean.VendorOrPayee, clean.PaymentMethod, clean.ReceiptReference, clean.Notes);
         var id = Convert.ToInt64(await command.ExecuteScalarAsync(ct));
         var result = await ReadExpense(connection, transaction, id, ct) ?? throw new InvalidOperationException("The expense could not be read after saving.");
@@ -53,10 +54,14 @@ public sealed class ExpensesService(NpgsqlDataSource source) : IExpensesService
         await using var command = Command(connection, transaction, """
             SELECT e.expense_id,e.expense_date,e.project_id,p.project_name,e.category,e.description,e.amount,
                    e.vendor_or_payee,e.payment_method,e.receipt_reference,e.notes,e.created_at,
-                   r.receipt_id,r.original_file_name,r.content_type,r.file_size,r.created_at
+                   r.receipt_id,r.original_file_name,r.content_type,r.file_size,r.created_at,
+                   e.paid_by_person_id,paid.person_name,
+                   a.attachment_id,a.original_file_name,a.content_type,a.file_size,a.created_at
             FROM expenses e
             LEFT JOIN projects p ON p.project_id=e.project_id
             LEFT JOIN expense_receipts r ON r.expense_id=e.expense_id
+            LEFT JOIN persons paid ON paid.person_id=e.paid_by_person_id
+            LEFT JOIN reimbursement_attachments a ON a.expense_id=e.expense_id
             WHERE ($1::date IS NULL OR e.expense_date >= $1)
               AND ($2::date IS NULL OR e.expense_date <= $2)
               AND ($3::bigint IS NULL OR e.project_id=$3)
@@ -92,13 +97,14 @@ public sealed class ExpensesService(NpgsqlDataSource source) : IExpensesService
         await using var connection = await source.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
         await EnsureProject(connection, transaction, clean.ProjectId, ct);
+        await EnsurePerson(connection, transaction, clean.PaidByPersonId, ct);
         await using var command = Command(connection, transaction, """
             UPDATE expenses
-            SET expense_date=$2,project_id=$3,category=$4,description=$5,amount=$6,vendor_or_payee=$7,
-                payment_method=$8,receipt_reference=$9,notes=$10
+            SET expense_date=$2,project_id=$3,paid_by_person_id=$4,category=$5,description=$6,amount=$7,vendor_or_payee=$8,
+                payment_method=$9,receipt_reference=$10,notes=$11
             WHERE expense_id=$1
             RETURNING expense_id
-            """, id, clean.ExpenseDate!.Value, clean.ProjectId, clean.Category, clean.Description, clean.Amount,
+            """, id, clean.ExpenseDate!.Value, clean.ProjectId, clean.PaidByPersonId, clean.Category, clean.Description, clean.Amount,
             clean.VendorOrPayee, clean.PaymentMethod, clean.ReceiptReference, clean.Notes);
         var changed = await command.ExecuteScalarAsync(ct);
         if (changed is null)
@@ -185,15 +191,27 @@ public sealed class ExpensesService(NpgsqlDataSource source) : IExpensesService
         Require(Convert.ToBoolean(await command.ExecuteScalarAsync(ct)), "ProjectId does not identify a registered project.");
     }
 
+    private static async Task EnsurePerson(NpgsqlConnection connection, NpgsqlTransaction transaction, long? personId, CancellationToken ct)
+    {
+        if (personId is not long selectedPerson) return;
+        Require(selectedPerson > 0, "PaidByPersonId must be a positive person id.");
+        await using var command = Command(connection, transaction, "SELECT EXISTS(SELECT 1 FROM persons WHERE person_id=$1)", selectedPerson);
+        Require(Convert.ToBoolean(await command.ExecuteScalarAsync(ct)), "PaidByPersonId does not identify a registered employee.");
+    }
+
     private static async Task<ExpenseResponse?> ReadExpense(NpgsqlConnection connection, NpgsqlTransaction? transaction, long id, CancellationToken ct)
     {
         await using var command = Command(connection, transaction, """
             SELECT e.expense_id,e.expense_date,e.project_id,p.project_name,e.category,e.description,e.amount,
                    e.vendor_or_payee,e.payment_method,e.receipt_reference,e.notes,e.created_at,
-                   r.receipt_id,r.original_file_name,r.content_type,r.file_size,r.created_at
+                   r.receipt_id,r.original_file_name,r.content_type,r.file_size,r.created_at,
+                   e.paid_by_person_id,paid.person_name,
+                   a.attachment_id,a.original_file_name,a.content_type,a.file_size,a.created_at
             FROM expenses e
             LEFT JOIN projects p ON p.project_id=e.project_id
             LEFT JOIN expense_receipts r ON r.expense_id=e.expense_id
+            LEFT JOIN persons paid ON paid.person_id=e.paid_by_person_id
+            LEFT JOIN reimbursement_attachments a ON a.expense_id=e.expense_id
             WHERE e.expense_id=$1
             """, id);
         await using var reader = await command.ExecuteReaderAsync(ct);
@@ -220,7 +238,17 @@ public sealed class ExpensesService(NpgsqlDataSource source) : IExpensesService
                 reader.GetString(13),
                 reader.GetString(14),
                 reader.GetInt64(15),
-                reader.GetFieldValue<DateTimeOffset>(16)));
+                reader.GetFieldValue<DateTimeOffset>(16)),
+            reader.IsDBNull(17) ? null : reader.GetInt64(17),
+            reader.IsDBNull(18) ? null : reader.GetString(18),
+            reader.IsDBNull(19) ? null : new ReimbursementAttachmentResponse(
+                reader.GetInt64(19),
+                reader.GetInt64(0),
+                null,
+                reader.GetString(20),
+                reader.GetString(21),
+                reader.GetInt64(22),
+                reader.GetFieldValue<DateTimeOffset>(23)));
 
     private static string ReceiptFileName(string fileName)
     {

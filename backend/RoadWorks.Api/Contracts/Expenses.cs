@@ -10,7 +10,8 @@ public sealed record ExpenseRequest(
     string? VendorOrPayee = null,
     string? PaymentMethod = null,
     string? ReceiptReference = null,
-    string? Notes = null);
+    string? Notes = null,
+    long? PaidByPersonId = null);
 
 /// <summary>Represents a stored expense with its optional project label.</summary>
 public sealed record ExpenseResponse(
@@ -26,7 +27,10 @@ public sealed record ExpenseResponse(
     string? ReceiptReference,
     string? Notes,
     DateTimeOffset CreatedAt,
-    ExpenseReceiptResponse? Receipt = null);
+    ExpenseReceiptResponse? Receipt = null,
+    long? PaidByPersonId = null,
+    string? PaidByPersonName = null,
+    ReimbursementAttachmentResponse? ReimbursementAttachment = null);
 
 /// <summary>A filtered expense list with its C#-calculated total.</summary>
 public sealed record ExpenseListResponse(IReadOnlyList<ExpenseResponse> Items, decimal TotalAmount);

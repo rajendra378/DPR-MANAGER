@@ -87,6 +87,22 @@ Content-Type: application/json
 
 {"expenseDate":"2026-12-23","projectId":1,"category":"Materials","description":"Road aggregate updated","amount":1300.50}
 
+### List the cumulative employee reimbursement ledger
+GET {{baseUrl}}/api/reimbursement-ledger?personId=1&projectId=1&fromDate=2026-12-01&toDate=2026-12-31
+
+### Create a company reimbursement transfer
+POST {{baseUrl}}/api/reimbursement-transfers
+Content-Type: application/json
+
+{"personId":1,"projectId":1,"transferDate":"2026-12-24","amount":500,"paymentMode":"UPI","transactionDetails":"TX-500","notes":"Employee settlement"}
+
+### Upload a reimbursement attachment (select a local JPG, PNG, PDF, DOC or DOCX in the REST client)
+PUT {{baseUrl}}/api/reimbursement-transfers/1/attachment
+Content-Type: multipart/form-data
+
+### View a protected reimbursement attachment
+GET {{baseUrl}}/api/reimbursement-transfers/1/attachment
+
 ### Create a rental-usage vehicle record
 POST {{baseUrl}}/api/vehicle-records
 Content-Type: application/json
