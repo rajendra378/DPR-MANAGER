@@ -19,6 +19,7 @@ export type DieselRange = { fromDate: string; toDate: string; openingStockLitres
 export type DieselVehicleRange = { machineId: number; machineName: string; companyName: string; fromDate: string; toDate: string; morningLitres: number; nightLitres: number; unknownLitres: number; totalLitres: number; days: Array<{ issueDate: string; morningLitres: number; nightLitres: number; unknownLitres: number; totalLitres: number }> };
 export const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 export const litres = (n: number) => (Math.abs(n) < 0.0005 ? 0 : n).toLocaleString(undefined, { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+export const tableScrollClass = (rowCount: number) => rowCount > 10 ? 'table-scroll data-table-scroll' : 'table-scroll';
 export class ApiError extends Error { constructor(message: string, public status: number) { super(message); } }
 export type PersonDocumentType = 'AADHAAR' | 'BANK' | 'PAN';
 export function personDocumentUrl(personId: number, documentType: PersonDocumentType) { return `/api/masters/persons/${personId}/documents/${documentType}`; }

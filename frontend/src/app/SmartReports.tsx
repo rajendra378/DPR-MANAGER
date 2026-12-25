@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { api, today } from './operationsApi';
+import { api, today, tableScrollClass } from './operationsApi';
 import type { Masters } from './operationsApi';
 import { csvFileName, downloadCsv } from './csvExport';
 
@@ -98,7 +98,7 @@ export function SmartReports({ m }: { m: Masters }) {
     {report && <section className="panel smart-report-result" aria-live="polite">
       <div className="section-heading"><div><h2>{report.title}</h2><p>{report.summary}</p><small>{report.fromDate} to {report.toDate}</small></div><div className="smart-report-actions"><button type="button" onClick={() => window.print()}>Print / Save PDF</button><button type="button" onClick={exportCsv}>Export CSV</button></div></div>
       {exportMessage && <p className={`notice ${report.rows.length ? 'success' : 'warning'}`} role="status">{exportMessage}</p>}
-      {report.rows.length ? <div className="table-scroll"><table><thead><tr>{report.columns.map(column => <th key={column.key}>{column.label}</th>)}</tr></thead><tbody>{report.rows.map((row, index) => <tr key={index}>{report.columns.map(column => <td key={column.key}>{displayValue(row[column.key], column.key)}</td>)}</tr>)}</tbody></table></div> : <p className="empty">No records found for this report and date range.</p>}
+      {report.rows.length ? <div className={tableScrollClass(report.rows.length)}><table><thead><tr>{report.columns.map(column => <th key={column.key}>{column.label}</th>)}</tr></thead><tbody>{report.rows.map((row, index) => <tr key={index}>{report.columns.map(column => <td key={column.key}>{displayValue(row[column.key], column.key)}</td>)}</tr>)}</tbody></table></div> : <p className="empty">No records found for this report and date range.</p>}
     </section>}
   </>;
 }

@@ -119,6 +119,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .registered-companies-actions { gap: 10px; }.registered-companies-button { color: var(--text); background: rgba(255,255,255,.70); border-color: var(--line); font-size: 18px; }
 .ownership-badge { display: inline-block; padding: 3px 8px; border: 1px solid rgba(37,99,235,.24); border-radius: 999px; color: #1D4E89; background: #E8F2FF; font-size: 11px; font-weight: 700; white-space: nowrap; }
 .table-scroll { border: 1px solid var(--line); border-radius: 14px; background: rgba(255, 255, 255, .58); overflow-x: auto; }
+.table-scroll:has(> table > tbody > tr:nth-child(11)):not(:has(.dpr-table)) { max-height: 500px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(95,116,136,.48) rgba(234,242,248,.72); }
+.table-scroll:has(> table > tbody > tr:nth-child(11)):not(:has(.dpr-table))::-webkit-scrollbar { width: 10px; height: 10px; }
+.table-scroll:has(> table > tbody > tr:nth-child(11)):not(:has(.dpr-table))::-webkit-scrollbar-track { background: rgba(234,242,248,.72); border-radius: 999px; }
+.table-scroll:has(> table > tbody > tr:nth-child(11)):not(:has(.dpr-table))::-webkit-scrollbar-thumb { background: rgba(95,116,136,.48); border: 2px solid rgba(234,242,248,.72); border-radius: 999px; }
+.table-scroll:has(> table > tbody > tr:nth-child(11)):not(:has(.dpr-table)) thead th { position: sticky; top: 0; z-index: 3; background: var(--bg-navy); box-shadow: 0 1px 0 var(--line-strong); }
 table { color: var(--text); background: transparent; }.table-scroll table { margin: 0; }.table-scroll th { color: var(--text); background: rgba(234, 242, 248, .92); border-bottom-color: var(--line-strong); }.table-scroll td { color: var(--muted); border-bottom-color: rgba(130,160,185,.22); }
 table tbody tr:nth-child(even) { background: rgba(234,242,248,.42); }table tbody tr:hover { background: rgba(8, 145, 178, .09); }.selected-record { background: rgba(15, 157, 122, .14) !important; }
 .saved-work-table td strong, .expenses-table td strong { color: var(--text); }.stored-details-list { color: var(--muted); }.stored-details-list small, .block { color: var(--muted); }
@@ -157,5 +162,5 @@ table tbody tr:nth-child(even) { background: rgba(234,242,248,.42); }table tbody
   .page-view { display: none !important; }.page-view.active { display: block !important; }
   .main-content { max-width: none; padding: 0; }.panel, .smart-report-result { color: #111827 !important; background: white !important; border: 0 !important; padding: 0; margin: 0; }
   .smart-report-result .section-heading { display: block; }.smart-report-result h2, .smart-report-result p, .smart-report-result small { color: #111827 !important; }
-  .table-scroll { border: 0; overflow: visible; }.table-scroll table, .smart-report-result table { min-width: 0 !important; width: 100%; color: #111827 !important; }.smart-report-result th { color: #111827 !important; background: #E5E7EB !important; border-bottom: 1px solid #6B7280 !important; }.smart-report-result td { color: #111827 !important; border-bottom: 1px solid #D1D5DB !important; }
+  .table-scroll, .table-scroll:has(> table > tbody > tr:nth-child(11)) { border: 0; max-height: none !important; overflow: visible !important; }.table-scroll table, .smart-report-result table { min-width: 0 !important; width: 100%; color: #111827 !important; }.smart-report-result th { color: #111827 !important; background: #E5E7EB !important; border-bottom: 1px solid #6B7280 !important; }.smart-report-result td { color: #111827 !important; border-bottom: 1px solid #D1D5DB !important; }
 }
