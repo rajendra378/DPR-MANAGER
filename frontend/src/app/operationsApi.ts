@@ -1,4 +1,4 @@
-export type Lookup = { id: number; name: string; type?: string; companyId?: number; projectId?: number; startDate?: string };
+export type Lookup = { id: number; name: string; type?: string; companyId?: number; projectId?: number; startDate?: string; companyName?: string; companyType?: string; monthlyRentalAmount?: number | null };
 export type AppRole = 'ADMIN' | 'MANAGER' | 'RECORDER' | 'VIEWER';
 export type AuthUser = { id: number; username: string; email: string | null; role: AppRole };
 export type AuthStatus = { setupRequired: boolean; bootstrapConfigured: boolean; authenticated: boolean; user: AuthUser | null; expiresAt: string | null };

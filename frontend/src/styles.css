@@ -117,6 +117,7 @@ button.primary { color: white; background: linear-gradient(135deg, var(--primary
 button:disabled { color: rgba(95, 116, 136, .58); background: rgba(130, 160, 185, .10); border-color: rgba(130,160,185,.22); }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid rgba(8, 145, 178, .62); outline-offset: 2px; }
 .registered-companies-actions { gap: 10px; }.registered-companies-button { color: var(--text); background: rgba(255,255,255,.70); border-color: var(--line); font-size: 18px; }
+.ownership-badge { display: inline-block; padding: 3px 8px; border: 1px solid rgba(37,99,235,.24); border-radius: 999px; color: #1D4E89; background: #E8F2FF; font-size: 11px; font-weight: 700; white-space: nowrap; }
 .table-scroll { border: 1px solid var(--line); border-radius: 14px; background: rgba(255, 255, 255, .58); overflow-x: auto; }
 table { color: var(--text); background: transparent; }.table-scroll table { margin: 0; }.table-scroll th { color: var(--text); background: rgba(234, 242, 248, .92); border-bottom-color: var(--line-strong); }.table-scroll td { color: var(--muted); border-bottom-color: rgba(130,160,185,.22); }
 table tbody tr:nth-child(even) { background: rgba(234,242,248,.42); }table tbody tr:hover { background: rgba(8, 145, 178, .09); }.selected-record { background: rgba(15, 157, 122, .14) !important; }

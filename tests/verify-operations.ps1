@@ -182,6 +182,14 @@ try {
     Assert ($categoryReport.reportType -eq 'EXPENSE_SUMMARY' -and $categoryReport.rows.Count -eq 1) 'Expense AI report supports category filtering'
     $vendor=Api 'masters/vendors' 'POST' @{name='Test Vendor'}
     $vendorCompany=Api 'masters/companies' 'POST' @{name='Vendor Ownership Company';type='VENDOR'}
+    $vendorVehicle=Api 'masters/machines' 'POST' @{name='VENDOR-03';type='HOURS';companyId=$vendorCompany.id;startDate='2026-12-20';monthlyRentalAmount=1500}
+    Assert ($vendorVehicle.companyId -eq $vendorCompany.id -and $vendorVehicle.monthlyRentalAmount -eq 1500) 'Vendor vehicle stores monthly rental amount'
+    Reject 'masters/machines' 'POST' @{name='VENDOR-BAD';type='HOURS';companyId=$vendorCompany.id;startDate='2026-12-20'} 400 'Vendor vehicle requires monthly rental amount'
+    Reject 'masters/machines' 'POST' @{name='VENDOR-NEG';type='HOURS';companyId=$vendorCompany.id;startDate='2026-12-20';monthlyRentalAmount=-1} 400 'Vendor vehicle rejects negative monthly rental amount'
+    $editedVendorVehicle=Api "masters/machines/$($vendorVehicle.id)" 'PUT' @{name='VENDOR-03';type='HOURS';companyId=$vendorCompany.id;startDate='2026-12-20';monthlyRentalAmount=1600}
+    Assert ($editedVendorVehicle.monthlyRentalAmount -eq 1600) 'Vendor vehicle monthly rental can be edited'
+    $ownVehicleChange=Api "masters/machines/$($vendorVehicle.id)" 'PUT' @{name='VENDOR-03';type='HOURS';companyId=$own.id;startDate='2026-12-20';monthlyRentalAmount=1600}
+    Assert ($ownVehicleChange.companyId -eq $own.id -and $null -eq $ownVehicleChange.monthlyRentalAmount) 'Changing to a non-vendor clears monthly rental'
     $rental=Api 'vehicle-records' 'POST' @{recordType='RENTAL_USAGE';machineId=$vehicle.id;endDate='2026-12-23';rentalAmount=999;notes='Rental fixture'}
     Assert ($rental.recordType -eq 'RENTAL_USAGE' -and $rental.registeredStartDate -eq '2026-12-20' -and $rental.endDate -eq '2026-12-23' -and $rental.rentalAmount -eq 999 -and $null -eq $rental.dieselQuantity) 'Rental record uses the registered start date and final rental fields'
     $maintenance=Api 'vehicle-records' 'POST' @{recordType='MAINTENANCE';machineId=$vehicle.id;maintenanceDate='2026-12-21';maintenanceType='Service';issueDescription='Routine service';workPerformed='Oil change';partsCost=50;labourCost=25;workshop='Test workshop'}
@@ -211,7 +219,7 @@ try {
     $rentalUsageReport=Api 'reports/generate' 'POST' @{prompt='Show rental usage by vehicle';fromDate='2026-12-01';toDate='2026-12-23';machineId=$vehicle.id}
     Assert ($rentalUsageReport.reportType -eq 'RENTAL_USAGE' -and $rentalUsageReport.rows.Count -eq 1 -and $rentalUsageReport.rows[0].rentalAmount -eq 1100) 'Rental usage report returns rental-period values'
     $masters=Api 'masters'
-    Assert ($masters.machines.Count -eq 2 -and $masters.users.Count -ge 1 -and ($masters.vendors | Where-Object id -eq $vendor.id).name -eq 'Test Vendor' -and ($masters.companies | Where-Object id -eq $vendorCompany.id).type -eq 'VENDOR') 'Master setup persists own/external/vendor companies, recorder and vendor'
+    Assert ($masters.machines.Count -ge 3 -and $masters.users.Count -ge 1 -and ($masters.vendors | Where-Object id -eq $vendor.id).name -eq 'Test Vendor' -and ($masters.companies | Where-Object id -eq $vendorCompany.id).type -eq 'VENDOR') 'Master setup persists own/external/vendor companies, recorder and vendor'
     $registeredCompanies=Api 'masters/companies'
     Assert (($registeredCompanies | Where-Object id -eq $own.id).name -eq 'Test Own') 'Registered company button endpoint returns active companies'
     $registeredMachines=Api 'masters/machines'

@@ -6,6 +6,7 @@ import type { Lookup, Masters, DieselDay, DieselRange, DieselVehicleRange, Perso
 import { Dpr } from './DprEditor';
 import { StoredDprs } from './StoredDprs';
 import { MasterRegisters } from './MasterRegisters';
+import { SetupV2 } from './SetupV2';
 import { SmartReports } from './SmartReports';
 import { Expenses } from './Expenses';
 import { VehicleRecords } from './VehicleRecords';
@@ -45,7 +46,7 @@ export function OperationsApp({ user, onLogout }: { user: AuthUser; onLogout: ()
         {!masters.users.length && page !== 'Stored DPRs' && <div className="notice">Add a recorder in Setup before saving operational records.</div>}
         {page === 'Daily DPR' && <Dpr m={masters} onMastersChanged={refresh} target={dprTarget} readOnly={!canWrite} />}
         {page === 'Diesel tab' && <Diesel m={masters} readOnly={!canWrite} />}
-        {page === 'Setup' && user.role === 'ADMIN' && <Setup m={masters} refresh={refresh} />}
+        {page === 'Setup' && user.role === 'ADMIN' && <SetupV2 m={masters} refresh={refresh} />}
         {page === 'Records' && <StoredDprs machines={masters.machines} readOnly={!canWrite} onEditReport={canWrite ? (projectId, date) => { setDprTarget({ projectId, date }); setPage('Daily DPR'); } : undefined} />}
         {page === 'Expenses' && <Expenses m={masters} readOnly={!canWrite} />}
         {page === 'Labour Records' && <LabourRecords m={masters} readOnly={!canWrite} />}
@@ -108,7 +109,7 @@ function Diesel({ m, readOnly = false }: { m: Masters; readOnly?: boolean }) {
 
 function Setup({ m, refresh }: { m: Masters; refresh: () => Promise<void> }) {
   const [kind, setKind] = useState('companies'), [name, setName] = useState(''), [type, setType] = useState('OWN'), [startDate, setStartDate] = useState('');
-  const [companyId, setCompanyId] = useState(m.companies[0]?.id || 0), [projectId, setProjectId] = useState(m.projects[0]?.id || 0);
+  const [companyId, setCompanyId] = useState(m.companies[0]?.id || 0), [projectId, setProjectId] = useState(m.projects[0]?.id || 0), [monthlyRental, setMonthlyRental] = useState('');
   const [aadhaarNumber, setAadhaarNumber] = useState(''), [aadhaarImage, setAadhaarImage] = useState<File | null>(null);
   const [bankAccountNumber, setBankAccountNumber] = useState(''), [bankIfscCode, setBankIfscCode] = useState(''), [bankImage, setBankImage] = useState<File | null>(null);
   const [panCardNumber, setPanCardNumber] = useState(''), [panCardImage, setPanCardImage] = useState<File | null>(null);
@@ -117,12 +118,12 @@ function Setup({ m, refresh }: { m: Masters; refresh: () => Promise<void> }) {
   const [deleteCompanyId, setDeleteCompanyId] = useState<number | null>(null);
   const [registeredCompanies, setRegisteredCompanies] = useState<Lookup[]>([]), [companiesLoaded, setCompaniesLoaded] = useState(false), [companiesExpanded, setCompaniesExpanded] = useState(true), [companiesLoading, setCompaniesLoading] = useState(false), [companiesError, setCompaniesError] = useState('');
   const [registeredVehicles, setRegisteredVehicles] = useState<Lookup[]>([]), [vehiclesLoaded, setVehiclesLoaded] = useState(false), [vehiclesExpanded, setVehiclesExpanded] = useState(true), [vehiclesLoading, setVehiclesLoading] = useState(false), [vehiclesError, setVehiclesError] = useState('');
-  const [editVehicleId, setEditVehicleId] = useState<number | null>(null), [editVehicleName, setEditVehicleName] = useState(''), [editVehicleType, setEditVehicleType] = useState('HOURS'), [editVehicleCompanyId, setEditVehicleCompanyId] = useState(0), [editVehicleDate, setEditVehicleDate] = useState(''), [editVehicleBusy, setEditVehicleBusy] = useState(false), [editVehicleError, setEditVehicleError] = useState('');
+  const [editVehicleId, setEditVehicleId] = useState<number | null>(null), [editVehicleName, setEditVehicleName] = useState(''), [editVehicleType, setEditVehicleType] = useState('HOURS'), [editVehicleCompanyId, setEditVehicleCompanyId] = useState(0), [editVehicleDate, setEditVehicleDate] = useState(''), [editVehicleMonthlyRental, setEditVehicleMonthlyRental] = useState(''), [editVehicleBusy, setEditVehicleBusy] = useState(false), [editVehicleError, setEditVehicleError] = useState('');
   function clearStaffDetails() {
     setAadhaarNumber(''); setAadhaarImage(null); setBankAccountNumber(''); setBankIfscCode(''); setBankImage(null); setPanCardNumber(''); setPanCardImage(null);
   }
   function changeKind(nextKind: string) {
-    setKind(nextKind); setType(nextKind === 'machines' ? 'HOURS' : nextKind === 'persons' ? '' : 'OWN'); setStartDate('');
+    setKind(nextKind); setType(nextKind === 'machines' ? 'HOURS' : nextKind === 'persons' ? '' : 'OWN'); setStartDate(''); setMonthlyRental('');
     if (nextKind !== 'persons') clearStaffDetails();
   }
   async function uploadStaffImages(personId: number) {
@@ -133,9 +134,10 @@ function Setup({ m, refresh }: { m: Masters; refresh: () => Promise<void> }) {
     e.preventDefault(); setBusy(true); setError('');
     const form = e.currentTarget;
     try {
-      const created = await api<Lookup>(`masters/${kind}`, 'POST', { name, type, companyId, projectId, startDate: ['companies', 'machines', 'projects', 'persons'].includes(kind) && startDate ? startDate : null, aadhaarNumber, bankAccountNumber, bankIfscCode, panCardNumber });
+      const selectedCompany = m.companies.find(company => company.id === companyId);
+      const created = await api<Lookup>(`masters/${kind}`, 'POST', { name, type, companyId, projectId, startDate: ['companies', 'machines', 'projects', 'persons'].includes(kind) && startDate ? startDate : null, aadhaarNumber, bankAccountNumber, bankIfscCode, panCardNumber, monthlyRentalAmount: kind === 'machines' && selectedCompany?.type === 'VENDOR' && monthlyRental.trim() ? Number(monthlyRental) : null });
       if (kind === 'persons') await uploadStaffImages(created.id);
-      form.reset(); setName(''); setStartDate(''); setType(kind === 'machines' ? 'HOURS' : kind === 'persons' ? '' : 'OWN'); clearStaffDetails(); await refresh();
+      form.reset(); setName(''); setStartDate(''); setMonthlyRental(''); setType(kind === 'machines' ? 'HOURS' : kind === 'persons' ? '' : 'OWN'); clearStaffDetails(); await refresh();
     }
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
@@ -162,8 +164,20 @@ function Setup({ m, refresh }: { m: Masters; refresh: () => Promise<void> }) {
   }
   async function saveVehicleEdit() {
     if (editVehicleId === null) return; setEditVehicleBusy(true); setEditVehicleError('');
-    try { await api(`masters/machines/${editVehicleId}`, 'PUT', { name: editVehicleName, type: editVehicleType, companyId: editVehicleCompanyId, startDate: editVehicleDate || null }); setEditVehicleId(null); await refresh(); if (vehiclesLoaded) await loadRegisteredVehicles(); }
+    try { const selectedCompany = m.companies.find(company => company.id === editVehicleCompanyId); await api(`masters/machines/${editVehicleId}`, 'PUT', { name: editVehicleName, type: editVehicleType, companyId: editVehicleCompanyId, startDate: editVehicleDate || null, monthlyRentalAmount: selectedCompany?.type === 'VENDOR' && editVehicleMonthlyRental.trim() ? Number(editVehicleMonthlyRental) : null }); setEditVehicleId(null); await refresh(); if (vehiclesLoaded) await loadRegisteredVehicles(); }
     catch (e) { setEditVehicleError((e as Error).message); } finally { setEditVehicleBusy(false); }
+  }
+  function changeMachineCompany(nextId: number) {
+    const previous = m.companies.find(company => company.id === companyId);
+    const next = m.companies.find(company => company.id === nextId);
+    if (previous?.type === 'VENDOR' && next?.type !== 'VENDOR' && monthlyRental.trim() && !window.confirm('Changing away from this Vendor will remove the monthly rental amount. Continue?')) return;
+    setCompanyId(nextId); if (next?.type !== 'VENDOR') setMonthlyRental('');
+  }
+  function changeEditVehicleCompany(nextId: number) {
+    const previous = m.companies.find(company => company.id === editVehicleCompanyId);
+    const next = m.companies.find(company => company.id === nextId);
+    if (previous?.type === 'VENDOR' && next?.type !== 'VENDOR' && editVehicleMonthlyRental.trim() && !window.confirm('Changing away from this Vendor will remove the monthly rental amount. Continue?')) return;
+    setEditVehicleCompanyId(nextId); if (next?.type !== 'VENDOR') setEditVehicleMonthlyRental('');
   }
   async function deleteVehicle(vehicle: Lookup) {
     if (!window.confirm(`Deactivate ${vehicle.name}? Historical records will be preserved.`)) return;
@@ -179,7 +193,7 @@ function Setup({ m, refresh }: { m: Masters; refresh: () => Promise<void> }) {
       {kind === 'locations' && <p>Register chainages such as 39+700, or named places such as 36 BA. Add any number of points or sections in each DPR entry; choose LHS/RHS there.</p>}
       {kind === 'companies' && <label>Ownership<select value={type} onChange={e => setType(e.target.value)}><option value="OWN">Our own company</option><option value="EXTERNAL">Other company</option><option value="VENDOR">Vendor</option></select></label>}
       {kind === 'persons' && <label>Role<input required maxLength={100} placeholder="e.g. Site Manager" value={type} onChange={e => setType(e.target.value)} /></label>}
-      {kind === 'machines' && <><label>Owning company<select required value={companyId || ''} onChange={e => setCompanyId(Number(e.target.value))}><Options items={m.companies} /></select></label><label>Measurement<select value={type} onChange={e => setType(e.target.value)}><option value="HOURS">Hours</option><option value="KM">Kilometres</option></select></label></>}
+      {kind === 'machines' && <><label>Owning company<select required value={companyId || ''} onChange={e => changeMachineCompany(Number(e.target.value))}><option value="">Select company</option>{m.companies.map(company => <option key={company.id} value={company.id}>{company.name} — {ownershipLabel(company.type)}</option>)}</select></label><label>Measurement<select value={type} onChange={e => setType(e.target.value)}><option value="HOURS">Hours</option><option value="KM">Kilometres</option></select></label>{m.companies.find(company => company.id === companyId)?.type === 'VENDOR' && <label>Monthly rental amount<input type="number" min="0" step="0.01" required value={monthlyRental} onChange={e => setMonthlyRental(e.target.value)} /></label>}</>}
       {kind === 'locations' && <label>Project<select required value={projectId || ''} onChange={e => setProjectId(Number(e.target.value))}><Options items={m.projects} /></select></label>}</div>
       {kind === 'persons' && <div className="staff-optional-groups">
         <section className="staff-detail-group"><h3>Aadhaar details <span>Optional</span></h3><div className="form-grid"><label>Aadhaar number<input maxLength={50} inputMode="numeric" value={aadhaarNumber} onChange={e => setAadhaarNumber(e.target.value)} /></label><label>Aadhaar image<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={e => setAadhaarImage(e.target.files?.[0] || null)} /></label></div></section>

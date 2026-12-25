@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS machines (
     machine_type VARCHAR(100),
     measurement_type VARCHAR(10) NOT NULL CHECK (measurement_type IN ('HOURS', 'KM')),
     start_date DATE,
+    monthly_rental_amount NUMERIC(14,2) CHECK (monthly_rental_amount >= 0),
     vendor_id BIGINT REFERENCES vendors(vendor_id),
     active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()

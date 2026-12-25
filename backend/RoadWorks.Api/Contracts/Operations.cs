@@ -1,7 +1,8 @@
 namespace RoadWorks.Api.Contracts;
 
 /// <summary>A selectable master record.</summary>
-public sealed record Lookup(long Id, string Name, string? Type = null, long? CompanyId = null, long? ProjectId = null, DateOnly? StartDate = null);
+public sealed record Lookup(long Id, string Name, string? Type = null, long? CompanyId = null, long? ProjectId = null, DateOnly? StartDate = null,
+    string? CompanyName = null, string? CompanyType = null, decimal? MonthlyRentalAmount = null);
 /// <summary>A staff master record with optional identity, bank and tax details.</summary>
 public sealed record PersonLookup(
     long Id,
@@ -19,7 +20,8 @@ public sealed record PersonLookup(
 public sealed record Masters(IReadOnlyList<Lookup> Companies, IReadOnlyList<Lookup> Machines, IReadOnlyList<Lookup> Projects, IReadOnlyList<Lookup> Locations, IReadOnlyList<Lookup> Users, IReadOnlyList<Lookup> Persons, IReadOnlyList<Lookup> Vendors);
 /// <summary>Creates a company, vehicle, project, or location.</summary>
 public sealed record MasterRequest(string Name, string? Type, long? CompanyId, long? ProjectId, DateOnly? StartDate = null,
-    string? AadhaarNumber = null, string? BankAccountNumber = null, string? BankIfscCode = null, string? PanCardNumber = null);
+    string? AadhaarNumber = null, string? BankAccountNumber = null, string? BankIfscCode = null, string? PanCardNumber = null,
+    decimal? MonthlyRentalAmount = null);
 /// <summary>Metadata for a staff identity, bank or tax document image.</summary>
 public sealed record PersonDocumentResponse(long Id, long PersonId, string DocumentType, string FileName, string ContentType, long FileSize, DateTimeOffset CreatedAt);
 /// <summary>A work point or section, optionally tagged with road side and shift; no duplicate meter readings.</summary>

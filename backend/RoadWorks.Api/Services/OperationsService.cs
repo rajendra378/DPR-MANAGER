@@ -245,7 +245,7 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
         await using var c = await source.OpenConnectionAsync(ct);
         return new(
             await Query<Lookup>(c, "SELECT company_id id, company_name name, company_type type, start_date startDate FROM companies WHERE active ORDER BY company_name", ct),
-            await Query<Lookup>(c, "SELECT m.machine_id id, m.machine_name_or_number name, m.measurement_type type, m.company_id companyId, m.start_date startDate FROM machines m JOIN companies c USING(company_id) WHERE m.active AND c.active ORDER BY m.machine_name_or_number", ct),
+            await Query<Lookup>(c, "SELECT m.machine_id id, m.machine_name_or_number name, m.measurement_type type, m.company_id companyId, m.start_date startDate, c.company_name companyName, c.company_type companyType, m.monthly_rental_amount monthlyRentalAmount FROM machines m JOIN companies c USING(company_id) WHERE m.active AND c.active ORDER BY m.machine_name_or_number", ct),
             await Query<Lookup>(c, "SELECT project_id id, project_name name, start_date startDate FROM projects WHERE active ORDER BY project_name", ct),
             await Query<Lookup>(c, "SELECT location_id id, location_name name, project_id projectId FROM locations ORDER BY location_name", ct),
             await Query<Lookup>(c, "SELECT user_id id, username name FROM users WHERE active ORDER BY username", ct),
@@ -266,8 +266,10 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
                 break;
             case "machines":
                 Require(r.Type is "HOURS" or "KM", "Measurement must be HOURS or KM.");
-                Require(await Id(c, "SELECT count(*) FROM companies WHERE company_id=$1 AND active", ct, r.CompanyId) == 1, "Select an active owning company.");
-                id = await Id(c, "INSERT INTO machines(machine_name_or_number,measurement_type,company_id,start_date) VALUES($1,$2,$3,$4) RETURNING machine_id", ct, r.Name.Trim(), r.Type, r.CompanyId, r.StartDate);
+                var company = await Query<Lookup>(c, "SELECT company_id id,company_name name,company_type type FROM companies WHERE company_id=$1 AND active", ct, r.CompanyId);
+                Require(company.Count == 1, "Select an active owning company.");
+                var monthlyRental = RentalAmount(r.MonthlyRentalAmount, company[0].Type);
+                id = await Id(c, "INSERT INTO machines(machine_name_or_number,measurement_type,company_id,start_date,monthly_rental_amount) VALUES($1,$2,$3,$4,$5) RETURNING machine_id", ct, r.Name.Trim(), r.Type, r.CompanyId, r.StartDate, monthlyRental);
                 break;
             case "projects":
                 id = await Id(c, "INSERT INTO projects(project_name,start_date) VALUES($1,$2) RETURNING project_id", ct, r.Name.Trim(), r.StartDate);
@@ -295,7 +297,12 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
                 break;
             default: throw new ArgumentException("Unknown master record type.");
         }
-        return new(id, r.Name.Trim(), r.Type, r.CompanyId, r.ProjectId);
+        if (kind == "machines")
+        {
+            var machine = await Query<Lookup>(c, "SELECT m.machine_id id,m.machine_name_or_number name,m.measurement_type type,m.company_id companyId,m.start_date startDate,c.company_name companyName,c.company_type companyType,m.monthly_rental_amount monthlyRentalAmount FROM machines m JOIN companies c USING(company_id) WHERE m.machine_id=$1", ct, id);
+            if (machine.Count == 1) return machine[0];
+        }
+        return new(id, r.Name.Trim(), r.Type, r.CompanyId, r.ProjectId, r.StartDate);
     }
 
     public async Task<IReadOnlyList<Lookup>> ActiveCompanies(CancellationToken ct)
@@ -307,7 +314,7 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
     public async Task<IReadOnlyList<Lookup>> ActiveMachines(CancellationToken ct)
     {
         await using var c=await source.OpenConnectionAsync(ct);
-        return await Query<Lookup>(c,"SELECT m.machine_id id,m.machine_name_or_number name,m.measurement_type type,m.company_id companyId,m.start_date startDate FROM machines m JOIN companies c USING(company_id) WHERE m.active AND c.active ORDER BY m.machine_name_or_number",ct);
+        return await Query<Lookup>(c,"SELECT m.machine_id id,m.machine_name_or_number name,m.measurement_type type,m.company_id companyId,m.start_date startDate,c.company_name companyName,c.company_type companyType,m.monthly_rental_amount monthlyRentalAmount FROM machines m JOIN companies c USING(company_id) WHERE m.active AND c.active ORDER BY m.machine_name_or_number",ct);
     }
     public async Task<IReadOnlyList<PersonLookup>> ActivePersons(bool includeSensitiveStaff, CancellationToken ct)
     {
@@ -351,13 +358,15 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
     {
         Text(r.Name, "Vehicle name");
         Require(r.Type is "HOURS" or "KM", "Measurement must be Hours or Kilometres.");
-        Require(await ActiveCompanyExists(r.CompanyId, ct), "Select an active owning company.");
         await using var c=await source.OpenConnectionAsync(ct);
         await using var tx=await c.BeginTransactionAsync(ct);
-        var changed=await Id(c,"UPDATE machines SET machine_name_or_number=$2,measurement_type=$3,company_id=$4,start_date=COALESCE($5,start_date) WHERE machine_id=$1 RETURNING machine_id",ct,machineId,r.Name.Trim(),r.Type,r.CompanyId,r.StartDate);
+        var company = await Query<Lookup>(c, "SELECT company_id id,company_name name,company_type type FROM companies WHERE company_id=$1 AND active", ct, r.CompanyId);
+        Require(company.Count == 1, "Select an active owning company.");
+        var monthlyRental = RentalAmount(r.MonthlyRentalAmount, company[0].Type);
+        var changed=await Id(c,"UPDATE machines SET machine_name_or_number=$2,measurement_type=$3,company_id=$4,start_date=COALESCE($5,start_date),monthly_rental_amount=$6 WHERE machine_id=$1 RETURNING machine_id",ct,machineId,r.Name.Trim(),r.Type,r.CompanyId,r.StartDate,monthlyRental);
         if(changed==0){await tx.RollbackAsync(ct);return null;}
         await tx.CommitAsync(ct);
-        return new(changed,r.Name.Trim(),r.Type,r.CompanyId,null,r.StartDate);
+        return new(changed,r.Name.Trim(),r.Type,r.CompanyId,null,r.StartDate,company[0].Name,company[0].Type,monthlyRental);
     }
 
     public async Task<bool> DeactivateMachine(long machineId, CancellationToken ct)
@@ -405,10 +414,15 @@ public sealed class OperationsService(NpgsqlDataSource source) : IOperationsServ
     public Task<bool> DeactivateProject(long id,CancellationToken ct)=>DeactivateMaster("projects","project_id",id,ct);
     public Task<bool> DeactivateLocation(long id,CancellationToken ct)=>DeactivateMaster("locations","location_id",id,ct);
 
-    private async Task<bool> ActiveCompanyExists(long? companyId, CancellationToken ct)
+    private static decimal? RentalAmount(decimal? value, string? companyType)
     {
-        await using var c=await source.OpenConnectionAsync(ct);
-        return await Id(c,"SELECT count(*) FROM companies WHERE company_id=$1 AND active",ct,companyId)==1;
+        Require(value is null || value >= 0 && decimal.Round(value.Value, 2) == value.Value, "Monthly rental amount must be non-negative with at most two decimal places.");
+        if (companyType == "VENDOR")
+        {
+            Require(value.HasValue, "Monthly rental amount is required for vendor-hired vehicles.");
+            return value;
+        }
+        return null;
     }
 
     public async Task<DprResponse?> GetDpr(long projectId, DateOnly date, CancellationToken ct)
