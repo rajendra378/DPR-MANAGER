@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { api, today } from './operationsApi';
+import type { Masters } from './operationsApi';
 import { csvFileName, downloadCsv } from './csvExport';
 
 type ReportColumn = { key: string; label: string };
@@ -39,11 +40,12 @@ function reportCsvRows(report: ReportResponse) {
   ];
 }
 
-export function SmartReports() {
+export function SmartReports({ m }: { m: Masters }) {
   const [prompt, setPrompt] = useState('');
   const [fromDate, setFromDate] = useState(monthStart);
   const [toDate, setToDate] = useState(today);
   const [dieselRate, setDieselRate] = useState('');
+  const [projectId, setProjectId] = useState(''), [personId, setPersonId] = useState(''), [category, setCategory] = useState(''), [paymentStatus, setPaymentStatus] = useState('');
   const [report, setReport] = useState<ReportResponse | null>(null), [exportMessage, setExportMessage] = useState('');
   const [loading, setLoading] = useState(false), [error, setError] = useState('');
 
@@ -52,7 +54,7 @@ export function SmartReports() {
     try {
       const rate = dieselRate.trim() ? Number(dieselRate) : null;
       if (rate !== null && !Number.isFinite(rate)) throw new Error('Diesel rate must be a valid number.');
-      setReport(await api<ReportResponse>('reports/generate', 'POST', { prompt: prompt.trim(), fromDate, toDate, dieselRate: rate }));
+      setReport(await api<ReportResponse>('reports/generate', 'POST', { prompt: prompt.trim(), fromDate, toDate, dieselRate: rate, projectId: projectId ? Number(projectId) : null, personId: personId ? Number(personId) : null, category: category.trim() || null, paymentStatus: paymentStatus || null }));
     } catch (e) { setError((e as Error).message); } finally { setLoading(false); }
   }
 
@@ -84,6 +86,10 @@ export function SmartReports() {
           <label>From date<input type="date" required value={fromDate} onChange={e => setFromDate(e.target.value)} /></label>
           <label>To date<input type="date" required value={toDate} onChange={e => setToDate(e.target.value)} /></label>
           <label>Diesel rate (₹/litre, optional)<input type="number" min="0" step="0.01" value={dieselRate} onChange={e => setDieselRate(e.target.value)} placeholder="92" /></label>
+          <label>Project filter<select value={projectId} onChange={e => setProjectId(e.target.value)}><option value="">All projects</option>{m.projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
+          <label>Staff/person filter<select value={personId} onChange={e => setPersonId(e.target.value)}><option value="">All staff</option>{m.persons.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
+          <label>Labour/expense category<input value={category} onChange={e => setCategory(e.target.value)} placeholder="Optional category" /></label>
+          <label>Payment status<select value={paymentStatus} onChange={e => setPaymentStatus(e.target.value)}><option value="">All statuses</option><option value="UNPAID">Unpaid</option><option value="PARTIALLY_PAID">Partially paid</option><option value="PAID">Paid</option></select></label>
           <div className="filter-action"><button className="primary" disabled={loading}>{loading ? 'Generating...' : 'Generate report'}</button></div>
         </div>
       </form>

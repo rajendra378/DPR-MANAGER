@@ -94,6 +94,7 @@ try {
     $viewerDashboard=ApiWith $viewerSession 'dashboard/summary'
     Assert ($viewerDashboard.todayDprCount -eq 0 -and $viewerDashboard.activeVehicleCount -eq 0) 'Viewer can read non-sensitive dashboard summary totals'
     RejectWith $viewerSession 'expenses' 'POST' @{expenseDate='2026-12-22';category='Blocked';description='Blocked';amount=1} 403 'Viewer cannot create expenses'
+    RejectWith $viewerSession 'labour-records' 'POST' @{labourDate='2026-12-22';projectId=1;labourCategory='Blocked';attendanceStatus='PRESENT';quantity=1;unit='DAY';rate=1;paymentStatus='UNPAID'} 403 'Viewer cannot create labour records'
     RejectWith $viewerSession 'masters/companies' 'POST' @{name='Not allowed';type='OWN'} 403 'Viewer cannot create Setup masters'
     RejectWith $viewerSession 'masters/persons/999999/documents/AADHAAR' 'GET' $null 403 'Viewer cannot access sensitive staff documents'
     Api "users/$($additionalAdmin.id)/status" 'PUT' @{active=$false} | Out-Null
@@ -139,6 +140,26 @@ try {
     Assert (($registeredStaff | Where-Object id -eq $staff.id).startDate -eq '2026-01-15') 'Staff starting date is persisted and returned'
     $editedStaff=Api "masters/persons/$($staff.id)" 'PUT' @{name='General Staff';type='OTHER';startDate='2026-02-01'}
     Assert ($editedStaff.startDate -eq '2026-02-01' -and ((Api 'masters/persons') | Where-Object id -eq $staff.id).startDate -eq '2026-02-01') 'Staff starting date can be edited'
+    $emptyLabour=Api 'labour-records'
+    Assert ($emptyLabour.items.Count -eq 0 -and $emptyLabour.totalAmount -eq 0 -and $emptyLabour.totalQuantity -eq 0) 'Empty labour records return zero totals'
+    Reject 'labour-records' 'POST' @{labourDate='2026-12-22';projectId=$project.id;attendanceStatus='PRESENT';quantity=1;unit='DAY';rate=500;paymentStatus='UNPAID'} 400 'Labour requires a person or category'
+    Reject 'labour-records' 'POST' @{labourDate='2026-12-22';projectId=$project.id;labourCategory='Helpers';attendanceStatus='ABSENT';quantity=1;unit='DAY';rate=350;paymentStatus='UNPAID'} 400 'Absent labour quantity must be zero'
+    Reject 'labour-records' 'POST' @{labourDate='2026-12-22';projectId=$project.id;labourCategory='Helpers';attendanceStatus='PRESENT';quantity=-1;unit='DAY';rate=350;paymentStatus='UNPAID'} 400 'Labour rejects negative quantity'
+    Reject 'labour-records' 'POST' @{labourDate='2026-12-22';projectId=$project.id;labourCategory='Helpers';attendanceStatus='PRESENT';quantity=1;unit='DAY';rate=-1;paymentStatus='UNPAID'} 400 'Labour rejects negative rate'
+    $personLabour=Api 'labour-records' 'POST' @{labourDate='2026-12-22';projectId=$project.id;personId=$staff.id;attendanceStatus='PRESENT';quantity=2;unit='DAY';rate=500;paymentStatus='UNPAID';notes='Crew, "special" note';}
+    $categoryLabour=Api 'labour-records' 'POST' @{labourDate='2026-12-23';projectId=$project.id;labourCategory='Helpers, North';attendanceStatus='HALF_DAY';quantity=0.5;unit='HOUR';rate=400;paymentStatus='PAID';notes="Line 1`nLine 2"}
+    $absentLabour=Api 'labour-records' 'POST' @{labourDate='2026-12-24';projectId=$project.id;labourCategory='Absent crew';attendanceStatus='ABSENT';quantity=0;unit='DAY';rate=350;paymentStatus='UNPAID'}
+    Assert ($personLabour.totalAmount -eq 1000 -and $categoryLabour.totalAmount -eq 200 -and $absentLabour.totalAmount -eq 0 -and $personLabour.personName -eq 'General Staff') 'Labour records calculate totals and preserve person/category fields'
+    $labourFilters=Api "labour-records?fromDate=2026-12-22&toDate=2026-12-23&projectId=$($project.id)&personId=$($staff.id)&paymentStatus=UNPAID"
+    Assert ($labourFilters.items.Count -eq 1 -and $labourFilters.totalAmount -eq 1000 -and $labourFilters.totalQuantity -eq 2) 'Labour date, project, person and payment filters work'
+    $editedLabour=Api "labour-records/$($personLabour.id)" 'PUT' @{labourDate='2026-12-22';projectId=$project.id;personId=$staff.id;attendanceStatus='PRESENT';quantity=2;unit='DAY';rate=550;paymentStatus='PARTIALLY_PAID';notes='Updated labour'}
+    Assert ($editedLabour.totalAmount -eq 1100 -and $editedLabour.paymentStatus -eq 'PARTIALLY_PAID') 'Labour update recalculates the total and updates payment status'
+    $labourReport=Api 'reports/generate' 'POST' @{prompt='Show labour cost by project';fromDate='2026-12-01';toDate='2026-12-24';projectId=$project.id}
+    Assert ($labourReport.reportType -eq 'LABOUR_COST' -and $labourReport.rows.Count -eq 1 -and $labourReport.rows[0].totalAmount -eq 1300 -and $labourReport.rows[0].recordCount -eq 3) 'Labour cost report summarizes project labour totals'
+    $workerLabourReport=Api 'reports/generate' 'POST' @{prompt='Show labour cost by worker';fromDate='2026-12-01';toDate='2026-12-24';personId=$staff.id}
+    Assert ($workerLabourReport.reportType -eq 'LABOUR_COST' -and $workerLabourReport.rows.Count -eq 1 -and $workerLabourReport.rows[0].totalAmount -eq 1100) 'Labour cost report supports worker filtering'
+    $unpaidLabourReport=Api 'reports/generate' 'POST' @{prompt='Show unpaid labour records';fromDate='2026-12-01';toDate='2026-12-24';projectId=$project.id}
+    Assert ($unpaidLabourReport.reportType -eq 'LABOUR_COST' -and $unpaidLabourReport.rows.Count -eq 1 -and $unpaidLabourReport.rows[0].recordCount -eq 1) 'Labour cost report supports unpaid labour prompts'
     $expense=Api 'expenses' 'POST' @{expenseDate='2026-12-22';projectId=$project.id;category='Materials';description='Road aggregate';amount=1250.50;vendorOrPayee='Test supplier';paymentMethod='UPI';receiptReference='INV-1001';notes='Expense fixture'}
     Assert ($expense.category -eq 'Materials' -and $expense.amount -eq 1250.50 -and $expense.projectName -eq 'Test road') 'Expense create persists fields and project label'
     $filteredExpenses=Api "expenses?fromDate=2026-12-01&toDate=2026-12-23&projectId=$($project.id)&category=Materials"
@@ -393,7 +414,8 @@ try {
     Assert ($fuelDay.totalLitres -eq 5 -and $fuelDay.morningLitres -eq 2 -and $fuelDay.nightLitres -eq 3 -and ($fuelDay.issues | Where-Object remarks -eq 'Daily DPR vehicle fuel').Count -eq 2) 'DPR fuel appears in diesel totals as two linked shift issues'
     $efficiencyReport=Api 'reports/generate' 'POST' @{prompt='Show diesel efficiency by vehicle';fromDate='2026-12-23';toDate='2026-12-23'}
     Assert ($efficiencyReport.reportType -eq 'DIESEL_EFFICIENCY' -and $efficiencyReport.rows.Count -eq 1 -and $efficiencyReport.rows[0].totalLitres -eq 5 -and $efficiencyReport.rows[0].workingQuantity -eq 5 -and $efficiencyReport.rows[0].efficiency -eq 1) 'AI report calculates diesel efficiency from existing work and fuel readings'
-    Reject 'reports/generate' 'POST' @{prompt='Show worker salary summary';fromDate='2026-12-01';toDate='2026-12-23'} 400 'AI report explains unavailable labour data'
+    $salaryReport=Api 'reports/generate' 'POST' @{prompt='Show worker salary summary';fromDate='2026-12-01';toDate='2026-12-24'}
+    Assert ($salaryReport.reportType -eq 'LABOUR_COST' -and $salaryReport.rows.Count -ge 1) 'AI report supports worker labour cost prompts'
     $expenseSummary=Api 'reports/generate' 'POST' @{prompt='Show project expenses';fromDate='2026-12-01';toDate='2026-12-23'}
     Assert ($expenseSummary.reportType -eq 'EXPENSE_SUMMARY' -and $expenseSummary.rows.Count -eq 1) 'AI report summarizes expenses from the expense register'
     $maintenanceSummary=Api 'reports/generate' 'POST' @{prompt='Show vehicle maintenance expenses';fromDate='2026-12-01';toDate='2026-12-23'}

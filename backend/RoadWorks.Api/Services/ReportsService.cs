@@ -24,7 +24,7 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
     private const string RentalUsage = ReportTypes.RentalUsage;
     private const string MaintenanceHistory = ReportTypes.MaintenanceHistory;
 
-    private sealed record PlannedReport(string Type, string Title);
+    private sealed record PlannedReport(string Type, string Title, string LabourGrouping = "PROJECT", string? LabourPaymentStatus = null);
 
     public async Task<ReportResponse> Generate(ReportRequest request, CancellationToken ct)
     {
@@ -34,6 +34,8 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
         Require(toDate.DayNumber - fromDate.DayNumber <= 366, "Date range cannot exceed 367 days.");
         Require(request.DieselRate is null or >= 0, "Diesel rate must be null or non-negative.");
         Require(request.Category is null || request.Category.Length <= 100, "Category must be at most 100 characters.");
+        Require(request.PersonId is null or > 0, "PersonId must be a positive person id.");
+        var paymentStatus = NormalizePaymentStatus(request.PaymentStatus);
 
         await using var connection = await source.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
@@ -50,8 +52,10 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
             Require(projectId > 0, "ProjectId must be a positive project id.");
             await EnsureExists(connection, transaction, "SELECT EXISTS(SELECT 1 FROM projects WHERE project_id=$1)", "ProjectId does not identify a registered project.", ct, projectId);
         }
+        if (request.PersonId is long personId)
+            await EnsureExists(connection, transaction, "SELECT EXISTS(SELECT 1 FROM persons WHERE person_id=$1 AND active)", "PersonId does not identify an active staff person.", ct, personId);
 
-        var columns = Columns(plan.Type, request.DieselRate.HasValue);
+        var columns = Columns(plan, request.DieselRate.HasValue);
         var rows = plan.Type switch
         {
             DieselByVehicle => await DieselRows(connection, transaction, fromDate, toDate, request.MachineId, request.DieselRate, ct),
@@ -59,7 +63,7 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
             ProjectSummary => await ProjectRows(connection, transaction, fromDate, toDate, request.ProjectId, ct),
             DieselEfficiency => await DieselEfficiencyRows(connection, transaction, fromDate, toDate, request.MachineId, ct),
             ExpenseSummary => await ExpenseRows(connection, transaction, fromDate, toDate, request.ProjectId, request.Category, ct),
-            LabourCost => throw new ArgumentException("Labour cost reports are not available because the current data model has no worker salary or labour-cost data."),
+            LabourCost => await LabourRows(connection, transaction, fromDate, toDate, request.ProjectId, request.PersonId, request.Category, paymentStatus ?? plan.LabourPaymentStatus, plan.LabourGrouping, ct),
             MaintenanceCost => await MaintenanceCostRows(connection, transaction, fromDate, toDate, request.MachineId, ct),
             ActiveRentedVehicles => await ActiveRentalRows(connection, transaction, request.MachineId, ct),
             RentalUsage => await RentalUsageRows(connection, transaction, fromDate, toDate, request.MachineId, ct),
@@ -79,7 +83,12 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
         if (normalized.Contains("efficiency") || (normalized.Contains("diesel") && normalized.Contains("working") && normalized.Contains("hour")))
             return new(DieselEfficiency, "Diesel efficiency by vehicle");
         if (normalized.Contains("labour") || normalized.Contains("labor") || normalized.Contains("salary") || normalized.Contains("worker"))
-            return new(LabourCost, "Labour cost report");
+        {
+            var grouping = normalized.Contains("worker") || normalized.Contains("staff") || normalized.Contains("person") ? "PERSON" : normalized.Contains("categor") ? "CATEGORY" : "PROJECT";
+            var paymentStatus = normalized.Contains("unpaid") ? "UNPAID" : normalized.Contains("partially paid") ? "PARTIALLY_PAID" : normalized.Contains("paid") ? "PAID" : null;
+            var title = grouping switch { "PERSON" => "Labour cost by worker", "CATEGORY" => "Labour cost by category", _ => "Labour cost by project" };
+            return new(LabourCost, title, grouping, paymentStatus);
+        }
         if ((normalized.Contains("active") || normalized.Contains("current")) && (normalized.Contains("rental") || normalized.Contains("rented")))
             return new(ActiveRentedVehicles, "Active rented vehicles");
         if (normalized.Contains("maintenance") && (normalized.Contains("cost") || normalized.Contains("expense")))
@@ -106,8 +115,8 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
         return (fromDate, toDate);
     }
 
-    private static IReadOnlyList<ReportColumn> Columns(string type, bool includeCost)
-        => type switch
+    private static IReadOnlyList<ReportColumn> Columns(PlannedReport plan, bool includeCost)
+        => plan.Type switch
         {
             DieselByVehicle when includeCost => new[]
             {
@@ -154,6 +163,16 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
                 new ReportColumn("project", "Project"),
                 new ReportColumn("totalAmount", "Total expense"),
                 new ReportColumn("expenseCount", "Expenses")
+            },
+            LabourCost => new[]
+            {
+                new ReportColumn("group", "Project / worker / category"),
+                new ReportColumn("totalAmount", "Total labour cost"),
+                new ReportColumn("totalQuantity", "Total quantity"),
+                new ReportColumn("recordCount", "Labour records"),
+                new ReportColumn("paidAmount", "Paid amount/status"),
+                new ReportColumn("partiallyPaidAmount", "Partially paid"),
+                new ReportColumn("unpaidAmount", "Unpaid amount")
             },
             MaintenanceCost => new[]
             {
@@ -314,6 +333,62 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
             .ThenBy(row => row["project"]?.ToString())
             .ToList();
     }
+
+    private static async Task<List<Dictionary<string, object?>>> LabourRows(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        DateOnly fromDate,
+        DateOnly toDate,
+        long? projectId,
+        long? personId,
+        string? category,
+        string? paymentStatus,
+        string grouping,
+        CancellationToken ct)
+    {
+        const string sql = """
+            SELECT projects.project_name project,
+                   persons.person_name personName,
+                   labour_records.labour_category labourCategory,
+                   labour_records.quantity,
+                   labour_records.total_amount totalAmount,
+                   labour_records.payment_status paymentStatus
+              FROM labour_records
+              JOIN projects ON projects.project_id=labour_records.project_id
+              LEFT JOIN persons ON persons.person_id=labour_records.person_id
+             WHERE labour_records.labour_date BETWEEN $1 AND $2
+               AND ($3::bigint IS NULL OR labour_records.project_id=$3)
+               AND ($4::bigint IS NULL OR labour_records.person_id=$4)
+               AND ($5::text IS NULL OR labour_records.labour_category=$5)
+               AND ($6::text IS NULL OR labour_records.payment_status=$6)
+             ORDER BY labour_records.labour_date,labour_records.labour_record_id
+            """;
+        var rawRows = await ReadRows(connection, transaction, sql, new[] { "project", "personName", "labourCategory", "quantity", "totalAmount", "paymentStatus" }, ct, fromDate, toDate, projectId, personId, category, paymentStatus);
+        return rawRows
+            .GroupBy(row => LabourGroup(row, grouping))
+            .Select(group => new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["group"] = group.Key,
+                ["totalAmount"] = group.Sum(row => DecimalValue(row, "totalAmount")),
+                ["totalQuantity"] = group.Sum(row => DecimalValue(row, "quantity")),
+                ["recordCount"] = group.Count(),
+                ["paidAmount"] = group.Where(row => string.Equals(row["paymentStatus"]?.ToString(), "PAID", StringComparison.Ordinal)).Sum(row => DecimalValue(row, "totalAmount")),
+                ["partiallyPaidAmount"] = group.Where(row => string.Equals(row["paymentStatus"]?.ToString(), "PARTIALLY_PAID", StringComparison.Ordinal)).Sum(row => DecimalValue(row, "totalAmount")),
+                ["unpaidAmount"] = group.Where(row => string.Equals(row["paymentStatus"]?.ToString(), "UNPAID", StringComparison.Ordinal)).Sum(row => DecimalValue(row, "totalAmount"))
+            })
+            .OrderByDescending(row => DecimalValue(row, "totalAmount"))
+            .ThenBy(row => row["group"]?.ToString())
+            .ToList();
+    }
+
+    private static string LabourGroup(IReadOnlyDictionary<string, object?> row, string grouping)
+        => grouping switch
+        {
+            "PERSON" when !string.IsNullOrWhiteSpace(row["personName"]?.ToString()) => row["personName"]!.ToString()!,
+            "PERSON" => $"Category: {row["labourCategory"]?.ToString() ?? "Uncategorized"}",
+            "CATEGORY" => row["labourCategory"]?.ToString() ?? "Uncategorized",
+            _ => row["project"]?.ToString() ?? "Unknown project"
+        };
 
     private static async Task<List<Dictionary<string, object?>>> MaintenanceCostRows(NpgsqlConnection connection, NpgsqlTransaction transaction, DateOnly fromDate, DateOnly toDate, long? machineId, CancellationToken ct)
     {
@@ -513,6 +588,7 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
             ProjectSummary => $"{rows.Count} project(s), {Number(rows.Sum(row => DecimalValue(row, "dprCount")))} DPRs, {Number(rows.Sum(row => DecimalValue(row, "vehicleCount")))} vehicle entries, {Number(rows.Sum(row => DecimalValue(row, "workingDays")))} working days and {Number(rows.Sum(row => DecimalValue(row, "trips")))} trips.",
             DieselEfficiency => $"{rows.Count} vehicle(s), {Number(rows.Sum(row => DecimalValue(row, "workingQuantity")))} working quantity and {Number(rows.Sum(row => DecimalValue(row, "totalLitres")))} litres. Efficiency is calculated as the vehicle unit per litre where both values are available.",
             ExpenseSummary => $"{rows.Count} category/project group(s), total expense {Number(rows.Sum(row => DecimalValue(row, "totalAmount")))}.",
+            LabourCost => $"{Number(rows.Sum(row => DecimalValue(row, "recordCount")))} labour record(s), {Number(rows.Sum(row => DecimalValue(row, "totalQuantity")))} total quantity and labour cost {Number(rows.Sum(row => DecimalValue(row, "totalAmount")))}; paid {Number(rows.Sum(row => DecimalValue(row, "paidAmount")))}, partially paid {Number(rows.Sum(row => DecimalValue(row, "partiallyPaidAmount")))}, unpaid {Number(rows.Sum(row => DecimalValue(row, "unpaidAmount")))}.",
             MaintenanceCost => $"{rows.Count} vehicle/maintenance group(s), total maintenance cost {Number(rows.Sum(row => DecimalValue(row, "totalCost")))}.",
             ActiveRentedVehicles => $"{rows.Count} active rented vehicle record(s).",
             RentalUsage => $"{rows.Count} vehicle(s), total rental amount {Number(rows.Sum(row => DecimalValue(row, "rentalAmount")))}.",
@@ -547,5 +623,13 @@ public sealed class ReportsService(NpgsqlDataSource source) : IReportsService
     private static void Text(string? value, string field, int max)
     {
         Require(!string.IsNullOrWhiteSpace(value) && value.Length <= max, $"{field} is required (maximum {max} characters).");
+    }
+
+    private static string? NormalizePaymentStatus(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var normalized = value.Trim().ToUpperInvariant();
+        Require(normalized is "UNPAID" or "PARTIALLY_PAID" or "PAID", "Payment status must be UNPAID, PARTIALLY_PAID or PAID.");
+        return normalized;
     }
 }

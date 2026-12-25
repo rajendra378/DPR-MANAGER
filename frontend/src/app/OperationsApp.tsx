@@ -9,6 +9,7 @@ import { MasterRegisters } from './MasterRegisters';
 import { SmartReports } from './SmartReports';
 import { Expenses } from './Expenses';
 import { VehicleRecords } from './VehicleRecords';
+import { LabourRecords } from './LabourRecords';
 import { UserManagement } from './UserManagement';
 import { DashboardSummary } from './DashboardSummary';
 import { csvFileName, downloadCsv } from './csvExport';
@@ -19,8 +20,8 @@ function Shifts() { return <><option value="MORNING">Morning</option><option val
 
 export function OperationsApp({ user, onLogout }: { user: AuthUser; onLogout: () => Promise<void> }) {
   const pages = user.role === 'ADMIN'
-    ? ['Daily DPR', 'Diesel tab', 'Setup', 'Records', 'Expenses', 'Vehicle Records', 'AI Reports', 'User Management']
-    : ['Daily DPR', 'Diesel tab', 'Records', 'Expenses', 'Vehicle Records', 'AI Reports'];
+    ? ['Daily DPR', 'Diesel tab', 'Setup', 'Records', 'Expenses', 'Labour Records', 'Vehicle Records', 'AI Reports', 'User Management']
+    : ['Daily DPR', 'Diesel tab', 'Records', 'Expenses', 'Labour Records', 'Vehicle Records', 'AI Reports'];
   const [page, setPage] = useState(pages[0]);
   const [masters, setMasters] = useState<Masters>(empty);
   const [dprTarget, setDprTarget] = useState<{ projectId: number; date: string } | null>(null);
@@ -47,8 +48,9 @@ export function OperationsApp({ user, onLogout }: { user: AuthUser; onLogout: ()
         {page === 'Setup' && user.role === 'ADMIN' && <Setup m={masters} refresh={refresh} />}
         {page === 'Records' && <StoredDprs machines={masters.machines} readOnly={!canWrite} onEditReport={canWrite ? (projectId, date) => { setDprTarget({ projectId, date }); setPage('Daily DPR'); } : undefined} />}
         {page === 'Expenses' && <Expenses m={masters} readOnly={!canWrite} />}
+        {page === 'Labour Records' && <LabourRecords m={masters} readOnly={!canWrite} />}
         {page === 'Vehicle Records' && <VehicleRecords m={masters} readOnly={!canWrite} />}
-        {page === 'AI Reports' && <SmartReports />}
+        {page === 'AI Reports' && <SmartReports m={masters} />}
         {page === 'User Management' && user.role === 'ADMIN' && <UserManagement />}
       </>}
     </main></div>;

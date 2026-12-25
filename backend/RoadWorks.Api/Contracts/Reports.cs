@@ -24,7 +24,9 @@ public sealed record ReportRequest(
     long? MachineId = null,
     long? ProjectId = null,
     decimal? DieselRate = null,
-    string? Category = null);
+    string? Category = null,
+    long? PersonId = null,
+    string? PaymentStatus = null);
 
 /// <summary>Describes one column in an approved report result.</summary>
 public sealed record ReportColumn(string Key, string Label);
