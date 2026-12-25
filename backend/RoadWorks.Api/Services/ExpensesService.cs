@@ -10,6 +10,8 @@ public interface IExpensesService
     Task<ExpenseListResponse> List(DateOnly? fromDate, DateOnly? toDate, long? projectId, string? category, string? vendorOrPayee, CancellationToken ct);
     Task<ExpenseResponse?> Get(long id, CancellationToken ct);
     Task<ExpenseResponse?> Update(long id, ExpenseRequest request, CancellationToken ct);
+    Task<ExpenseReceiptResponse> UploadReceipt(long expenseId, string fileName, string contentType, byte[] data, CancellationToken ct);
+    Task<(byte[] Data, string ContentType, string FileName)?> GetReceipt(long expenseId, CancellationToken ct);
 }
 
 public sealed class ExpensesService(NpgsqlDataSource source) : IExpensesService
@@ -50,9 +52,11 @@ public sealed class ExpensesService(NpgsqlDataSource source) : IExpensesService
 
         await using var command = Command(connection, transaction, """
             SELECT e.expense_id,e.expense_date,e.project_id,p.project_name,e.category,e.description,e.amount,
-                   e.vendor_or_payee,e.payment_method,e.receipt_reference,e.notes,e.created_at
+                   e.vendor_or_payee,e.payment_method,e.receipt_reference,e.notes,e.created_at,
+                   r.receipt_id,r.original_file_name,r.content_type,r.file_size,r.created_at
             FROM expenses e
             LEFT JOIN projects p ON p.project_id=e.project_id
+            LEFT JOIN expense_receipts r ON r.expense_id=e.expense_id
             WHERE ($1::date IS NULL OR e.expense_date >= $1)
               AND ($2::date IS NULL OR e.expense_date <= $2)
               AND ($3::bigint IS NULL OR e.project_id=$3)
@@ -107,6 +111,55 @@ public sealed class ExpensesService(NpgsqlDataSource source) : IExpensesService
         return result;
     }
 
+    public async Task<ExpenseReceiptResponse> UploadReceipt(long expenseId, string fileName, string contentType, byte[] data, CancellationToken ct)
+    {
+        Require(expenseId > 0, "Expense id must be positive.");
+        var cleanFileName = ReceiptFileName(fileName);
+        var cleanContentType = contentType.Trim().ToLowerInvariant();
+        ValidateReceipt(cleanFileName, cleanContentType, data);
+
+        await using var connection = await source.OpenConnectionAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        await using (var expense = Command(connection, transaction, "SELECT EXISTS(SELECT 1 FROM expenses WHERE expense_id=$1)", expenseId))
+            Require(Convert.ToBoolean(await expense.ExecuteScalarAsync(ct)), "Expense was not found.");
+
+        var storageKey = Guid.NewGuid();
+        await using var command = Command(connection, transaction, """
+            INSERT INTO expense_receipts(expense_id,original_file_name,storage_key,content_type,file_size,file_data)
+            VALUES($1,$2,$3,$4,$5,$6)
+            ON CONFLICT(expense_id) DO UPDATE SET
+                original_file_name=EXCLUDED.original_file_name,
+                storage_key=EXCLUDED.storage_key,
+                content_type=EXCLUDED.content_type,
+                file_size=EXCLUDED.file_size,
+                file_data=EXCLUDED.file_data,
+                created_at=NOW()
+            RETURNING receipt_id,expense_id,original_file_name,content_type,file_size,created_at
+            """, expenseId, cleanFileName, storageKey, cleanContentType, data.LongLength, data);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        Require(await reader.ReadAsync(ct), "Receipt could not be saved.");
+        var result = new ExpenseReceiptResponse(
+            reader.GetInt64(0),
+            reader.GetInt64(1),
+            reader.GetString(2),
+            reader.GetString(3),
+            reader.GetInt64(4),
+            reader.GetFieldValue<DateTimeOffset>(5));
+        await reader.DisposeAsync();
+        await transaction.CommitAsync(ct);
+        return result;
+    }
+
+    public async Task<(byte[] Data, string ContentType, string FileName)?> GetReceipt(long expenseId, CancellationToken ct)
+    {
+        Require(expenseId > 0, "Expense id must be positive.");
+        await using var connection = await source.OpenConnectionAsync(ct);
+        await using var command = Command(connection, null, "SELECT file_data,content_type,original_file_name FROM expense_receipts WHERE expense_id=$1", expenseId);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct)) return null;
+        return ((byte[])reader[0], reader.GetString(1), reader.GetString(2));
+    }
+
     private static ExpenseRequest Normalize(ExpenseRequest request)
     {
         Require(request.ExpenseDate.HasValue && request.ExpenseDate.Value != default, "Expense date is required.");
@@ -136,9 +189,11 @@ public sealed class ExpensesService(NpgsqlDataSource source) : IExpensesService
     {
         await using var command = Command(connection, transaction, """
             SELECT e.expense_id,e.expense_date,e.project_id,p.project_name,e.category,e.description,e.amount,
-                   e.vendor_or_payee,e.payment_method,e.receipt_reference,e.notes,e.created_at
+                   e.vendor_or_payee,e.payment_method,e.receipt_reference,e.notes,e.created_at,
+                   r.receipt_id,r.original_file_name,r.content_type,r.file_size,r.created_at
             FROM expenses e
             LEFT JOIN projects p ON p.project_id=e.project_id
+            LEFT JOIN expense_receipts r ON r.expense_id=e.expense_id
             WHERE e.expense_id=$1
             """, id);
         await using var reader = await command.ExecuteReaderAsync(ct);
@@ -158,7 +213,56 @@ public sealed class ExpensesService(NpgsqlDataSource source) : IExpensesService
             reader.IsDBNull(8) ? null : reader.GetString(8),
             reader.IsDBNull(9) ? null : reader.GetString(9),
             reader.IsDBNull(10) ? null : reader.GetString(10),
-            reader.GetFieldValue<DateTimeOffset>(11));
+            reader.GetFieldValue<DateTimeOffset>(11),
+            reader.IsDBNull(12) ? null : new ExpenseReceiptResponse(
+                reader.GetInt64(12),
+                reader.GetInt64(0),
+                reader.GetString(13),
+                reader.GetString(14),
+                reader.GetInt64(15),
+                reader.GetFieldValue<DateTimeOffset>(16)));
+
+    private static string ReceiptFileName(string fileName)
+    {
+        Require(!string.IsNullOrWhiteSpace(fileName) && fileName.Length <= 255, "Receipt file name is required and must be at most 255 characters.");
+        var clean = Path.GetFileName(fileName.Trim());
+        clean = new string(clean.Where(character => !char.IsControl(character) && character != '"' && character != '\'').ToArray());
+        Require(clean.Length > 0 && clean.Length <= 255, "Receipt file name is invalid.");
+        return clean;
+    }
+
+    private static void ValidateReceipt(string fileName, string contentType, byte[] data)
+    {
+        Require(data.Length > 0 && data.Length <= 10_000_000, "Receipt must be between 1 byte and 10 MB.");
+        var extension = Path.GetExtension(fileName).ToLowerInvariant();
+        var expectedContentType = extension switch
+        {
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".png" => "image/png",
+            ".webp" => "image/webp",
+            ".gif" => "image/gif",
+            ".pdf" => "application/pdf",
+            _ => null
+        };
+        Require(expectedContentType is not null, "Only JPG, JPEG, PNG, WEBP, GIF and PDF receipts are supported.");
+        Require(contentType == expectedContentType, "Receipt content type does not match its file extension.");
+        var validSignature = extension switch
+        {
+            ".jpg" or ".jpeg" => data.Length >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF,
+            ".png" => HasPrefix(data, 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A),
+            ".webp" => HasPrefix(data, 0x52, 0x49, 0x46, 0x46) && data.Length >= 12 && HasPrefix(data[8..], 0x57, 0x45, 0x42, 0x50),
+            ".gif" => HasPrefix(data, "GIF87a") || HasPrefix(data, "GIF89a"),
+            ".pdf" => HasPrefix(data, "%PDF-"),
+            _ => false
+        };
+        Require(validSignature, "Receipt file content is not a valid image or PDF.");
+    }
+
+    private static bool HasPrefix(byte[] data, params byte[] prefix)
+        => data.Length >= prefix.Length && data.AsSpan(0, prefix.Length).SequenceEqual(prefix);
+
+    private static bool HasPrefix(byte[] data, string prefix)
+        => HasPrefix(data, System.Text.Encoding.ASCII.GetBytes(prefix));
 
     private static string RequiredText(string? value, string field, int max)
     {

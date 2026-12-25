@@ -38,6 +38,22 @@ function ApiWith($session,[string]$path,[string]$method='GET',$body=$null) {
     if ($null -ne $body) { $args.ContentType='application/json'; $args.Body=($body | ConvertTo-Json -Depth 20) }
     Invoke-RestMethod @args
 }
+function MultipartApi($session,[string]$path,[byte[]]$bytes,[string]$fileName,[string]$contentType) {
+    Add-Type -AssemblyName System.Net.Http
+    $handler = New-Object System.Net.Http.HttpClientHandler
+    $handler.CookieContainer = $session.Cookies
+    $client = New-Object System.Net.Http.HttpClient($handler)
+    $multipart = New-Object System.Net.Http.MultipartFormDataContent
+    $content = New-Object System.Net.Http.ByteArrayContent(, $bytes)
+    $content.Headers.ContentType = New-Object System.Net.Http.Headers.MediaTypeHeaderValue($contentType)
+    $multipart.Add($content, 'file', $fileName)
+    try {
+        $response = $client.PutAsync("$base/$path", $multipart).Result
+        return [pscustomobject]@{ Status = [int]$response.StatusCode; Body = $response.Content.ReadAsStringAsync().Result }
+    } finally {
+        $multipart.Dispose(); $client.Dispose(); $handler.Dispose()
+    }
+}
 function Reject([string]$path,[string]$method,$body,[int]$status,[string]$message) {
     return RejectWith $webSession $path $method $body $status $message
 }
@@ -166,6 +182,27 @@ try {
     Assert ($filteredExpenses.items.Count -eq 1 -and $filteredExpenses.totalAmount -eq 1250.50) 'Expense filters and total are correct'
     $vendorFilteredExpenses=Api "expenses?fromDate=2026-12-01&toDate=2026-12-23&vendorOrPayee=Test%20supplier"
     Assert ($vendorFilteredExpenses.items.Count -eq 1 -and $vendorFilteredExpenses.items[0].vendorOrPayee -eq 'Test supplier') 'Expense vendor/payee filter is correct'
+    $pdfReceiptBytes=[Text.Encoding]::ASCII.GetBytes("%PDF-1.4`nreceipt fixture")
+    $receiptUpload=MultipartApi $webSession "expenses/$($expense.id)/receipt" $pdfReceiptBytes 'receipt fixture.pdf' 'application/pdf'
+    Assert ($receiptUpload.Status -eq 200 -and ($receiptUpload.Body | ConvertFrom-Json).fileName -eq 'receipt fixture.pdf') 'Expense PDF receipt upload stores safe metadata'
+    $expenseWithReceipt=Api "expenses/$($expense.id)"
+    Assert ($expenseWithReceipt.receipt.fileName -eq 'receipt fixture.pdf' -and $expenseWithReceipt.receipt.contentType -eq 'application/pdf') 'Expense read returns receipt metadata without file contents'
+    $receiptDownload=Invoke-WebRequest "http://localhost:$Port/api/expenses/$($expense.id)/receipt" -UseBasicParsing -WebSession $webSession
+    Assert ($receiptDownload.StatusCode -eq 200 -and $receiptDownload.Headers['Content-Type'] -like 'application/pdf*' -and $receiptDownload.RawContentLength -gt 0) 'Authorized receipt download returns the stored PDF'
+    $jpgReceiptBytes=[byte[]](0xFF,0xD8,0xFF,0xD9)
+    $replacementUpload=MultipartApi $webSession "expenses/$($expense.id)/receipt" $jpgReceiptBytes 'replacement.jpg' 'image/jpeg'
+    Assert ($replacementUpload.Status -eq 200 -and (Api "expenses/$($expense.id)").receipt.fileName -eq 'replacement.jpg') 'Expense receipt can be replaced'
+    $invalidReceipt=MultipartApi $webSession "expenses/$($expense.id)/receipt" $pdfReceiptBytes 'receipt.exe' 'application/octet-stream'
+    Assert ($invalidReceipt.Status -eq 400 -and (Api "expenses/$($expense.id)").receipt.fileName -eq 'replacement.jpg') 'Unsupported receipt upload is rejected without removing the old receipt'
+    $largeReceipt=New-Object byte[] 10000001
+    $oversizedReceipt=MultipartApi $webSession "expenses/$($expense.id)/receipt" $largeReceipt 'large.pdf' 'application/pdf'
+    Assert ($oversizedReceipt.Status -eq 400) 'Receipt upload enforces the 10 MB limit'
+    $viewerReceiptSession=New-Object Microsoft.PowerShell.Commands.WebRequestSession
+    ApiWith $viewerReceiptSession 'auth/login' 'POST' @{identifier='viewer-user';password='Viewer123!'} | Out-Null
+    $viewerReceipt=Invoke-WebRequest "http://localhost:$Port/api/expenses/$($expense.id)/receipt" -UseBasicParsing -WebSession $viewerReceiptSession
+    Assert ($viewerReceipt.StatusCode -eq 200) 'Viewer can read an authorized expense receipt'
+    RejectWith $viewerReceiptSession "expenses/$($expense.id)/receipt" 'PUT' $null 403 'Viewer cannot upload or replace expense receipts'
+    RejectWith $anonymousSession "expenses/$($expense.id)/receipt" 'GET' $null 401 'Unauthenticated receipt access is rejected'
     $editedExpense=Api "expenses/$($expense.id)" 'PUT' @{expenseDate='2026-12-22';projectId=$project.id;category='Materials';description='Road aggregate updated';amount=1300.50}
     $loadedExpense=Api "expenses/$($expense.id)"
     Assert ($editedExpense.description -eq 'Road aggregate updated' -and $loadedExpense.amount -eq 1300.50) 'Expense update and read are correct'

@@ -25,7 +25,8 @@ public sealed record ExpenseResponse(
     string? PaymentMethod,
     string? ReceiptReference,
     string? Notes,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    ExpenseReceiptResponse? Receipt = null);
 
 /// <summary>A filtered expense list with its C#-calculated total.</summary>
 public sealed record ExpenseListResponse(IReadOnlyList<ExpenseResponse> Items, decimal TotalAmount);

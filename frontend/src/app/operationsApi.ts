@@ -27,6 +27,12 @@ export async function uploadPersonDocument(personId: number, documentType: Perso
   const data = new FormData(); data.append('image', file);
   return api(`masters/persons/${personId}/documents/${documentType}`, 'PUT', data);
 }
+export type ExpenseReceipt = { id: number; expenseId: number; fileName: string; contentType: string; fileSize: number; createdAt: string };
+export function expenseReceiptUrl(expenseId: number) { return `/api/expenses/${expenseId}/receipt`; }
+export async function uploadExpenseReceipt(expenseId: number, file: File) {
+  const data = new FormData(); data.append('file', file);
+  return api<ExpenseReceipt>(`expenses/${expenseId}/receipt`, 'PUT', data);
+}
 export async function api<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
   const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
   const response = await fetch(`/api/${path}`, { method, credentials: 'same-origin', headers: body && !isFormData ? { 'Content-Type': 'application/json' } : undefined, body: body ? (isFormData ? body as FormData : JSON.stringify(body)) : undefined, signal });
