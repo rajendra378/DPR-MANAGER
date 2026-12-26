@@ -7,6 +7,8 @@ namespace RoadWorks.Api.Services;
 
 public interface IReimbursementLedgerService
 {
+    Task<IReadOnlyList<ReimbursementPartySuggestionResponse>> PartySuggestions(string? query, CancellationToken ct);
+    Task<PartySpendingLedgerResponse> PartySpending(long partyId, DateOnly? fromDate, DateOnly? toDate, long? projectId, CancellationToken ct);
     Task<ReimbursementLedgerResponse> List(DateOnly? fromDate, DateOnly? toDate, long? personId, long? projectId, CancellationToken ct);
     Task<ReimbursementTransferResponse> CreateTransfer(ReimbursementTransferRequest request, long createdBy, CancellationToken ct);
     Task<ReimbursementAttachmentResponse> UploadExpenseAttachment(long expenseId, string fileName, string contentType, byte[] data, CancellationToken ct);
@@ -18,6 +20,84 @@ public interface IReimbursementLedgerService
 public sealed class ReimbursementLedgerService(NpgsqlDataSource source) : IReimbursementLedgerService
 {
     private const int MaxAttachmentSize = 10_000_000;
+
+    public async Task<IReadOnlyList<ReimbursementPartySuggestionResponse>> PartySuggestions(string? query, CancellationToken ct)
+    {
+        var cleanQuery = query?.Trim() ?? string.Empty;
+        Require(cleanQuery.Length <= 200, "Party search must be at most 200 characters.");
+        await using var connection = await source.OpenConnectionAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        await SyncEmployeeParties(connection, transaction, ct);
+        await using var command = Command(connection, transaction, """
+            SELECT party_id,display_name,party_type
+            FROM reimbursement_parties
+            WHERE $1::text='' OR display_name ILIKE '%' || $1 || '%'
+            ORDER BY display_name,party_type
+            LIMIT 50
+            """, cleanQuery);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        var result = new List<ReimbursementPartySuggestionResponse>();
+        while (await reader.ReadAsync(ct)) result.Add(new(reader.GetInt64(0), reader.GetString(1), reader.GetString(2)));
+        await reader.DisposeAsync();
+        await transaction.CommitAsync(ct);
+        return result;
+    }
+
+    public async Task<PartySpendingLedgerResponse> PartySpending(long partyId, DateOnly? fromDate, DateOnly? toDate, long? projectId, CancellationToken ct)
+    {
+        Require(partyId > 0, "Party id must be positive.");
+        Require(fromDate is null || fromDate.Value != default, "From date is invalid.");
+        Require(toDate is null || toDate.Value != default, "To date is invalid.");
+        Require(fromDate is null || toDate is null || toDate >= fromDate, "To date cannot be before From date.");
+        Require(projectId is null or > 0, "Project id must be positive.");
+        await using var connection = await source.OpenConnectionAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
+        await using (var readOnly = Command(connection, transaction, "SET TRANSACTION READ ONLY")) await readOnly.ExecuteNonQueryAsync(ct);
+        await using var command = Command(connection, transaction, """
+            SELECT e.expense_id,p.party_id,p.display_name,p.party_type,e.expense_date,e.project_id,pr.project_name,
+                   e.description,e.amount,e.payment_method,e.receipt_reference,
+                   a.attachment_id,a.original_file_name,a.content_type,a.file_size,a.created_at,
+                   er.receipt_id,er.original_file_name,er.content_type,er.file_size,er.created_at
+            FROM expenses e
+            JOIN reimbursement_parties p ON p.party_id=e.ledger_party_id
+            LEFT JOIN projects pr ON pr.project_id=e.project_id
+            LEFT JOIN reimbursement_attachments a ON a.expense_id=e.expense_id
+            LEFT JOIN expense_receipts er ON er.expense_id=e.expense_id
+            WHERE e.ledger_party_id=$1
+              AND ($2::date IS NULL OR e.expense_date >= $2)
+              AND ($3::date IS NULL OR e.expense_date <= $3)
+              AND ($4::bigint IS NULL OR e.project_id=$4)
+            ORDER BY e.expense_date,e.expense_id
+            """, partyId, fromDate, toDate, projectId);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        var items = new List<PartySpendingLedgerEntry>();
+        var total = 0m;
+        long? resolvedPartyId = null;
+        string? partyName = null;
+        string? partyType = null;
+        while (await reader.ReadAsync(ct))
+        {
+            resolvedPartyId = reader.GetInt64(1); partyName = reader.GetString(2); partyType = reader.GetString(3);
+            var amount = reader.GetFieldValue<decimal>(8); total += amount;
+            var attachment = reader.IsDBNull(11) ? null : new ReimbursementAttachmentResponse(reader.GetInt64(11), reader.GetInt64(0), null, reader.GetString(12), reader.GetString(13), reader.GetInt64(14), reader.GetFieldValue<DateTimeOffset>(15));
+            var receipt = reader.IsDBNull(16) ? null : new ExpenseReceiptResponse(reader.GetInt64(16), reader.GetInt64(0), reader.GetString(17), reader.GetString(18), reader.GetInt64(19), reader.GetFieldValue<DateTimeOffset>(20));
+            items.Add(new(reader.GetInt64(0), reader.GetInt64(1), reader.GetFieldValue<DateOnly>(4), reader.GetString(2), reader.GetString(3), reader.IsDBNull(5) ? null : reader.GetInt64(5), reader.IsDBNull(6) ? null : reader.GetString(6), reader.GetString(7), amount, reader.IsDBNull(9) ? null : reader.GetString(9), reader.IsDBNull(10) ? null : reader.GetString(10), attachment, receipt));
+        }
+        await reader.DisposeAsync();
+        await transaction.CommitAsync(ct);
+        return new(items, resolvedPartyId, partyName, partyType, total);
+    }
+
+    private static async Task SyncEmployeeParties(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken ct)
+    {
+        await using var command = Command(connection, transaction, """
+            INSERT INTO reimbursement_parties(person_id,display_name,party_type,normalized_name)
+            SELECT person_id,btrim(person_name),'EMPLOYEE',lower(regexp_replace(btrim(person_name),'\\s+',' ','g'))
+            FROM persons WHERE active AND btrim(person_name)<>''
+            ON CONFLICT(normalized_name) DO UPDATE SET person_id=EXCLUDED.person_id,display_name=EXCLUDED.display_name,party_type='EMPLOYEE',updated_at=NOW()
+            """);
+        await command.ExecuteNonQueryAsync(ct);
+    }
 
     public async Task<ReimbursementLedgerResponse> List(DateOnly? fromDate, DateOnly? toDate, long? personId, long? projectId, CancellationToken ct)
     {

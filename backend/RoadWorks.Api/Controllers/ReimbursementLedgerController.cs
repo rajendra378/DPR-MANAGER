@@ -9,6 +9,18 @@ namespace RoadWorks.Api.Controllers;
 [Route("api")]
 public sealed class ReimbursementLedgerController(IReimbursementLedgerService service) : ControllerBase
 {
+    [HttpGet("reimbursement-parties/suggestions")]
+    [RequireRole(AppRoles.Admin, AppRoles.Manager, AppRoles.Recorder, AppRoles.Viewer)]
+    [EndpointSummary("Suggest employees and Vendor / Payee / Employee party names")]
+    public async Task<ActionResult<IReadOnlyList<ReimbursementPartySuggestionResponse>>> PartySuggestions(string? query, CancellationToken ct)
+        => Ok(await service.PartySuggestions(query, ct));
+
+    [HttpGet("reimbursement-party-ledger")]
+    [RequireRole(AppRoles.Admin, AppRoles.Manager, AppRoles.Recorder, AppRoles.Viewer)]
+    [EndpointSummary("List spending-only entries for one generic reimbursement party")]
+    public async Task<ActionResult<PartySpendingLedgerResponse>> PartyLedger(long partyId, DateOnly? fromDate, DateOnly? toDate, long? projectId, CancellationToken ct)
+        => Ok(await service.PartySpending(partyId, fromDate, toDate, projectId, ct));
+
     [HttpGet("reimbursement-ledger")]
     [RequireRole(AppRoles.Admin, AppRoles.Manager, AppRoles.Recorder, AppRoles.Viewer)]
     [EndpointSummary("List a cumulative employee reimbursement ledger with settlement totals")]

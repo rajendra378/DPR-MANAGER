@@ -37,6 +37,33 @@ public sealed record ReimbursementTransferResponse(
     DateTimeOffset UpdatedAt,
     ReimbursementAttachmentResponse? Attachment = null);
 
+/// <summary>A party suggestion for the Vendor / Payee / Employee expense combobox.</summary>
+public sealed record ReimbursementPartySuggestionResponse(long Id, string DisplayName, string PartyType);
+
+/// <summary>One spending-only entry in a generic party ledger.</summary>
+public sealed record PartySpendingLedgerEntry(
+    long? ExpenseId,
+    long PartyId,
+    DateOnly Date,
+    string PartyName,
+    string PartyType,
+    long? ProjectId,
+    string? ProjectName,
+    string Description,
+    decimal Amount,
+    string? PaymentMode,
+    string? ReceiptReference,
+    ReimbursementAttachmentResponse? Attachment = null,
+    ExpenseReceiptResponse? Receipt = null);
+
+/// <summary>A filtered spending-only ledger for one generic party.</summary>
+public sealed record PartySpendingLedgerResponse(
+    IReadOnlyList<PartySpendingLedgerEntry> Items,
+    long? PartyId,
+    string? PartyName,
+    string? PartyType,
+    decimal TotalSpent);
+
 /// <summary>One chronological employee-spent or company-transfer ledger entry.</summary>
 public sealed record ReimbursementLedgerEntry(
     long? ExpenseId,

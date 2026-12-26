@@ -42,6 +42,15 @@ export type ReimbursementLedgerEntry = {
 };
 export type ReimbursementLedger = { items: ReimbursementLedgerEntry[]; employeeSpent: number; companyTransferred: number; balance: number; status: string };
 export type ReimbursementTransfer = { id: number; personId: number; employeeName: string; projectId: number | null; projectName: string | null; transferDate: string; amount: number; paymentMode: string; transactionDetails: string | null; notes: string | null; createdBy: number; createdAt: string; updatedAt: string; attachment: ReimbursementAttachment | null };
+export type ReimbursementPartySuggestion = { id: number; displayName: string; partyType: 'EMPLOYEE' | 'VENDOR_PAYEE' | 'DYNAMIC_NAME' };
+export type PartySpendingLedgerEntry = { expenseId: number | null; partyId: number; date: string; partyName: string; partyType: ReimbursementPartySuggestion['partyType']; projectId: number | null; projectName: string | null; description: string; amount: number; paymentMode: string | null; receiptReference: string | null; attachment: ReimbursementAttachment | null; receipt: ExpenseReceipt | null };
+export type PartySpendingLedger = { items: PartySpendingLedgerEntry[]; partyId: number | null; partyName: string | null; partyType: ReimbursementPartySuggestion['partyType'] | null; totalSpent: number };
+export function reimbursementPartyAttachmentUrl(expenseId: number) { return `/api/expenses/${expenseId}/reimbursement-attachment`; }
+export async function reimbursementPartySuggestions(query = '') { return api<ReimbursementPartySuggestion[]>(`reimbursement-parties/suggestions?query=${encodeURIComponent(query)}`); }
+export async function partySpendingLedger(partyId: number, fromDate?: string, toDate?: string, projectId?: string) {
+  const query = new URLSearchParams({ partyId: String(partyId) }); if (fromDate) query.set('fromDate', fromDate); if (toDate) query.set('toDate', toDate); if (projectId) query.set('projectId', projectId);
+  return api<PartySpendingLedger>(`reimbursement-party-ledger?${query.toString()}`);
+}
 export function reimbursementExpenseAttachmentUrl(expenseId: number) { return `/api/expenses/${expenseId}/reimbursement-attachment`; }
 export function reimbursementTransferAttachmentUrl(transferId: number) { return `/api/reimbursement-transfers/${transferId}/attachment`; }
 export async function uploadExpenseReimbursementAttachment(expenseId: number, file: File) {

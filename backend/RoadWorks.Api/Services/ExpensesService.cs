@@ -22,13 +22,16 @@ public sealed class ExpensesService(NpgsqlDataSource source) : IExpensesService
         await using var connection = await source.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
         await EnsureProject(connection, transaction, clean.ProjectId, ct);
-        await EnsurePerson(connection, transaction, clean.PaidByPersonId, ct);
+        var party = await ResolveParty(connection, transaction, clean, ct);
+        var paidByPersonId = party?.PersonId ?? clean.PaidByPersonId;
+        var vendorOrPayee = party?.DisplayName ?? clean.VendorOrPayee;
+        await EnsurePerson(connection, transaction, paidByPersonId, ct);
         await using var command = Command(connection, transaction, """
-            INSERT INTO expenses(expense_date,project_id,paid_by_person_id,category,description,amount,vendor_or_payee,payment_method,receipt_reference,notes)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+            INSERT INTO expenses(expense_date,project_id,paid_by_person_id,ledger_party_id,category,description,amount,vendor_or_payee,payment_method,receipt_reference,notes)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
             RETURNING expense_id
-            """, clean.ExpenseDate!.Value, clean.ProjectId, clean.PaidByPersonId, clean.Category, clean.Description, clean.Amount,
-            clean.VendorOrPayee, clean.PaymentMethod, clean.ReceiptReference, clean.Notes);
+            """, clean.ExpenseDate!.Value, clean.ProjectId, paidByPersonId, party?.Id, clean.Category, clean.Description, clean.Amount,
+            vendorOrPayee, clean.PaymentMethod, clean.ReceiptReference, clean.Notes);
         var id = Convert.ToInt64(await command.ExecuteScalarAsync(ct));
         var result = await ReadExpense(connection, transaction, id, ct) ?? throw new InvalidOperationException("The expense could not be read after saving.");
         await transaction.CommitAsync(ct);
@@ -56,12 +59,14 @@ public sealed class ExpensesService(NpgsqlDataSource source) : IExpensesService
                    e.vendor_or_payee,e.payment_method,e.receipt_reference,e.notes,e.created_at,
                    r.receipt_id,r.original_file_name,r.content_type,r.file_size,r.created_at,
                    e.paid_by_person_id,paid.person_name,
-                   a.attachment_id,a.original_file_name,a.content_type,a.file_size,a.created_at
+                   a.attachment_id,a.original_file_name,a.content_type,a.file_size,a.created_at,
+                   e.ledger_party_id,lp.display_name,lp.party_type
             FROM expenses e
             LEFT JOIN projects p ON p.project_id=e.project_id
             LEFT JOIN expense_receipts r ON r.expense_id=e.expense_id
             LEFT JOIN persons paid ON paid.person_id=e.paid_by_person_id
             LEFT JOIN reimbursement_attachments a ON a.expense_id=e.expense_id
+            LEFT JOIN reimbursement_parties lp ON lp.party_id=e.ledger_party_id
             WHERE ($1::date IS NULL OR e.expense_date >= $1)
               AND ($2::date IS NULL OR e.expense_date <= $2)
               AND ($3::bigint IS NULL OR e.project_id=$3)
@@ -97,15 +102,18 @@ public sealed class ExpensesService(NpgsqlDataSource source) : IExpensesService
         await using var connection = await source.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
         await EnsureProject(connection, transaction, clean.ProjectId, ct);
-        await EnsurePerson(connection, transaction, clean.PaidByPersonId, ct);
+        var party = await ResolveParty(connection, transaction, clean, ct);
+        var paidByPersonId = party?.PersonId ?? clean.PaidByPersonId;
+        var vendorOrPayee = party?.DisplayName ?? clean.VendorOrPayee;
+        await EnsurePerson(connection, transaction, paidByPersonId, ct);
         await using var command = Command(connection, transaction, """
             UPDATE expenses
-            SET expense_date=$2,project_id=$3,paid_by_person_id=$4,category=$5,description=$6,amount=$7,vendor_or_payee=$8,
-                payment_method=$9,receipt_reference=$10,notes=$11
+            SET expense_date=$2,project_id=$3,paid_by_person_id=$4,ledger_party_id=$5,category=$6,description=$7,amount=$8,vendor_or_payee=$9,
+                payment_method=$10,receipt_reference=$11,notes=$12
             WHERE expense_id=$1
             RETURNING expense_id
-            """, id, clean.ExpenseDate!.Value, clean.ProjectId, clean.PaidByPersonId, clean.Category, clean.Description, clean.Amount,
-            clean.VendorOrPayee, clean.PaymentMethod, clean.ReceiptReference, clean.Notes);
+            """, id, clean.ExpenseDate!.Value, clean.ProjectId, paidByPersonId, party?.Id, clean.Category, clean.Description, clean.Amount,
+            vendorOrPayee, clean.PaymentMethod, clean.ReceiptReference, clean.Notes);
         var changed = await command.ExecuteScalarAsync(ct);
         if (changed is null)
         {
@@ -191,10 +199,71 @@ public sealed class ExpensesService(NpgsqlDataSource source) : IExpensesService
         Require(Convert.ToBoolean(await command.ExecuteScalarAsync(ct)), "ProjectId does not identify a registered project.");
     }
 
+    private sealed record PartyInfo(long Id, long? PersonId, string DisplayName, string PartyType);
+
+    private static async Task<PartyInfo?> ResolveParty(NpgsqlConnection connection, NpgsqlTransaction transaction, ExpenseRequest request, CancellationToken ct)
+    {
+        if (request.LedgerPartyId is long selectedParty)
+        {
+            Require(selectedParty > 0, "LedgerPartyId must be a positive party id.");
+            await using var command = Command(connection, transaction, "SELECT party_id,person_id,display_name,party_type FROM reimbursement_parties WHERE party_id=$1", selectedParty);
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            Require(await reader.ReadAsync(ct), "The selected Vendor / Payee / Employee does not exist.");
+            return new(reader.GetInt64(0), reader.IsDBNull(1) ? null : reader.GetInt64(1), reader.GetString(2), reader.GetString(3));
+        }
+        if (request.PaidByPersonId is long personId)
+        {
+            await using var person = Command(connection, transaction, "SELECT person_id,person_name FROM persons WHERE person_id=$1", personId);
+            await using var reader = await person.ExecuteReaderAsync(ct);
+            Require(await reader.ReadAsync(ct), "PaidByPersonId does not identify a registered employee.");
+            var id = reader.GetInt64(0);
+            var name = reader.GetString(1);
+            await reader.DisposeAsync();
+            return await UpsertParty(connection, transaction, id, name, "EMPLOYEE", ct);
+        }
+        if (string.IsNullOrWhiteSpace(request.VendorOrPayee)) return null;
+        var displayName = request.VendorOrPayee.Trim();
+        var normalized = NormalizePartyName(displayName);
+        await using var existing = Command(connection, transaction, "SELECT party_id,person_id,display_name,party_type FROM reimbursement_parties WHERE normalized_name=$1", normalized);
+        await using var existingReader = await existing.ExecuteReaderAsync(ct);
+        if (await existingReader.ReadAsync(ct))
+            return new(existingReader.GetInt64(0), existingReader.IsDBNull(1) ? null : existingReader.GetInt64(1), existingReader.GetString(2), existingReader.GetString(3));
+        await existingReader.DisposeAsync();
+        await using var employee = Command(connection, transaction, "SELECT person_id,person_name FROM persons WHERE lower(regexp_replace(btrim(person_name),'\\s+',' ','g'))=$1 ORDER BY person_id LIMIT 1", normalized);
+        await using var employeeReader = await employee.ExecuteReaderAsync(ct);
+        if (await employeeReader.ReadAsync(ct))
+        {
+            var id = employeeReader.GetInt64(0);
+            var name = employeeReader.GetString(1);
+            await employeeReader.DisposeAsync();
+            return await UpsertParty(connection, transaction, id, name, "EMPLOYEE", ct);
+        }
+        await employeeReader.DisposeAsync();
+        return await UpsertParty(connection, transaction, null, displayName, "DYNAMIC_NAME", ct);
+    }
+
+    private static async Task<PartyInfo> UpsertParty(NpgsqlConnection connection, NpgsqlTransaction transaction, long? personId, string displayName, string partyType, CancellationToken ct)
+    {
+        var normalized = NormalizePartyName(displayName);
+        await using var command = Command(connection, transaction, """
+            INSERT INTO reimbursement_parties(person_id,display_name,party_type,normalized_name)
+            VALUES($1,$2,$3,$4)
+            ON CONFLICT(normalized_name) DO UPDATE SET
+                person_id=EXCLUDED.person_id,display_name=EXCLUDED.display_name,party_type=EXCLUDED.party_type,updated_at=NOW()
+            RETURNING party_id,person_id,display_name,party_type
+            """, personId, displayName.Trim(), partyType, normalized);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        Require(await reader.ReadAsync(ct), "The Vendor / Payee / Employee could not be linked.");
+        return new(reader.GetInt64(0), reader.IsDBNull(1) ? null : reader.GetInt64(1), reader.GetString(2), reader.GetString(3));
+    }
+
+    private static string NormalizePartyName(string value)
+        => string.Join(' ', value.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant();
+
     private static async Task EnsurePerson(NpgsqlConnection connection, NpgsqlTransaction transaction, long? personId, CancellationToken ct)
     {
         if (personId is not long selectedPerson) return;
-        Require(selectedPerson > 0, "PaidByPersonId must be a positive person id.");
+        Require(selectedPerson > 0, "Employee id must be a positive person id.");
         await using var command = Command(connection, transaction, "SELECT EXISTS(SELECT 1 FROM persons WHERE person_id=$1)", selectedPerson);
         Require(Convert.ToBoolean(await command.ExecuteScalarAsync(ct)), "PaidByPersonId does not identify a registered employee.");
     }
@@ -206,12 +275,14 @@ public sealed class ExpensesService(NpgsqlDataSource source) : IExpensesService
                    e.vendor_or_payee,e.payment_method,e.receipt_reference,e.notes,e.created_at,
                    r.receipt_id,r.original_file_name,r.content_type,r.file_size,r.created_at,
                    e.paid_by_person_id,paid.person_name,
-                   a.attachment_id,a.original_file_name,a.content_type,a.file_size,a.created_at
+                   a.attachment_id,a.original_file_name,a.content_type,a.file_size,a.created_at,
+                   e.ledger_party_id,lp.display_name,lp.party_type
             FROM expenses e
             LEFT JOIN projects p ON p.project_id=e.project_id
             LEFT JOIN expense_receipts r ON r.expense_id=e.expense_id
             LEFT JOIN persons paid ON paid.person_id=e.paid_by_person_id
             LEFT JOIN reimbursement_attachments a ON a.expense_id=e.expense_id
+            LEFT JOIN reimbursement_parties lp ON lp.party_id=e.ledger_party_id
             WHERE e.expense_id=$1
             """, id);
         await using var reader = await command.ExecuteReaderAsync(ct);
@@ -248,7 +319,10 @@ public sealed class ExpensesService(NpgsqlDataSource source) : IExpensesService
                 reader.GetString(20),
                 reader.GetString(21),
                 reader.GetInt64(22),
-                reader.GetFieldValue<DateTimeOffset>(23)));
+                reader.GetFieldValue<DateTimeOffset>(23)),
+            reader.IsDBNull(24) ? null : reader.GetInt64(24),
+            reader.IsDBNull(25) ? null : reader.GetString(25),
+            reader.IsDBNull(26) ? null : reader.GetString(26));
 
     private static string ReceiptFileName(string fileName)
     {

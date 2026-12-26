@@ -318,10 +318,23 @@ CREATE TABLE IF NOT EXISTS vendor_payments (
     UNIQUE (contract_id, billing_month)
 );
 
+CREATE TABLE IF NOT EXISTS reimbursement_parties (
+    party_id BIGSERIAL PRIMARY KEY,
+    person_id BIGINT REFERENCES persons(person_id) ON DELETE SET NULL,
+    display_name VARCHAR(200) NOT NULL,
+    party_type VARCHAR(20) NOT NULL CHECK (party_type IN ('EMPLOYEE','VENDOR_PAYEE','DYNAMIC_NAME')),
+    normalized_name VARCHAR(200) NOT NULL UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_reimbursement_parties_person ON reimbursement_parties(person_id);
+CREATE INDEX IF NOT EXISTS idx_reimbursement_parties_type ON reimbursement_parties(party_type);
+
 CREATE TABLE IF NOT EXISTS expenses (
     expense_id BIGSERIAL PRIMARY KEY,
     project_id BIGINT REFERENCES projects(project_id) ON DELETE SET NULL,
     paid_by_person_id BIGINT REFERENCES persons(person_id) ON DELETE SET NULL,
+    ledger_party_id BIGINT REFERENCES reimbursement_parties(party_id) ON DELETE SET NULL,
     expense_date DATE NOT NULL,
     category VARCHAR(100) NOT NULL,
     description VARCHAR(500) NOT NULL,
@@ -336,6 +349,7 @@ CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(expense_date);
 CREATE INDEX IF NOT EXISTS idx_expenses_project ON expenses(project_id);
 CREATE INDEX IF NOT EXISTS idx_expenses_category ON expenses(category);
 CREATE INDEX IF NOT EXISTS idx_expenses_paid_by_person ON expenses(paid_by_person_id);
+CREATE INDEX IF NOT EXISTS idx_expenses_ledger_party ON expenses(ledger_party_id);
 
 CREATE TABLE IF NOT EXISTS expense_receipts (
     receipt_id BIGSERIAL PRIMARY KEY,

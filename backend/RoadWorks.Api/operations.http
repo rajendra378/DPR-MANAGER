@@ -90,6 +90,12 @@ Content-Type: application/json
 ### List the cumulative employee reimbursement ledger
 GET {{baseUrl}}/api/reimbursement-ledger?personId=1&projectId=1&fromDate=2026-12-01&toDate=2026-12-31
 
+### Suggest employees and generic Vendor / Payee parties
+GET {{baseUrl}}/api/reimbursement-parties/suggestions?query=abc
+
+### Read spending-only entries for one generic party
+GET {{baseUrl}}/api/reimbursement-party-ledger?partyId=1&projectId=1&fromDate=2026-12-01&toDate=2026-12-31
+
 ### Create a company reimbursement transfer
 POST {{baseUrl}}/api/reimbursement-transfers
 Content-Type: application/json

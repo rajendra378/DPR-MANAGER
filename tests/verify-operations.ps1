@@ -223,6 +223,21 @@ try {
     $owingLedger=Api "reimbursement-ledger?personId=$($staff.id)&projectId=$($reimbursementProject.id)&fromDate=2026-12-01&toDate=2026-12-31"
     Assert ($owingLedger.employeeSpent -eq 700 -and $owingLedger.companyTransferred -eq 500 -and $owingLedger.balance -eq -200 -and $owingLedger.status -eq 'Company owes employee') 'Additional employee spending changes the cumulative balance to amount due'
     Assert (@($owingLedger.items | Where-Object { $_.expenseId -eq $expense.id }).Count -eq 0 -and @($owingLedger.items | Where-Object { $_.expenseId -eq $employeeExpense.id -and $_.attachment.fileName -eq 'employee-proof.pdf' }).Count -eq 1) 'Unlinked expenses are excluded and linked attachments appear in the ledger'
+    $employeePartySuggestions=@(Api 'reimbursement-parties/suggestions?query=General')
+    $employeePartySuggestion=$employeePartySuggestions | Where-Object { $_.displayName -eq 'General Staff' } | Select-Object -First 1
+    Assert ($employeePartySuggestion.partyType -eq 'EMPLOYEE' -and $employeePartySuggestion.id -gt 0) 'Party suggestions include employees with only safe identity fields'
+    $partyLinkedEmployeeExpense=Api 'expenses' 'POST' @{expenseDate='2026-12-24';projectId=$reimbursementProject.id;ledgerPartyId=$employeePartySuggestion.id;category='Employee travel';description='Party-selected employee expense';amount=50;paymentMethod='UPI'}
+    Assert ($partyLinkedEmployeeExpense.ledgerPartyId -eq $employeePartySuggestion.id -and $partyLinkedEmployeeExpense.ledgerPartyType -eq 'EMPLOYEE') 'Selecting an employee party links the expense to the existing party'
+    $vendorExpense=Api 'expenses' 'POST' @{expenseDate='2026-12-24';projectId=$reimbursementProject.id;vendorOrPayee='ABC Hardware';category='Materials';description='Vendor expense one';amount=75;paymentMethod='UPI'}
+    $vendorDuplicateExpense=Api 'expenses' 'POST' @{expenseDate='2026-12-24';projectId=$reimbursementProject.id;vendorOrPayee='  abc hardware  ';category='Materials';description='Vendor expense two';amount=25;paymentMethod='CASH'}
+    Assert ($vendorExpense.ledgerPartyId -eq $vendorDuplicateExpense.ledgerPartyId -and $vendorExpense.ledgerPartyType -in @('VENDOR_PAYEE','DYNAMIC_NAME')) 'Vendor/payee names reuse one case-insensitive party'
+    $dynamicExpense=Api 'expenses' 'POST' @{expenseDate='2026-12-24';projectId=$reimbursementProject.id;vendorOrPayee='Ramesh Transport';category='Travel';description='Dynamic party expense one';amount=40;paymentMethod='CASH'}
+    $dynamicDuplicateExpense=Api 'expenses' 'POST' @{expenseDate='2026-12-24';projectId=$reimbursementProject.id;vendorOrPayee=' ramesh transport ';category='Travel';description='Dynamic party expense two';amount=10;paymentMethod='CASH'}
+    $unlinkedPartyExpense=Api 'expenses' 'POST' @{expenseDate='2026-12-24';projectId=$reimbursementProject.id;vendorOrPayee='';category='General';description='Company-paid expense';amount=60;paymentMethod='UPI'}
+    Assert ($dynamicExpense.ledgerPartyId -eq $dynamicDuplicateExpense.ledgerPartyId -and $dynamicExpense.ledgerPartyType -eq 'DYNAMIC_NAME' -and $null -eq $unlinkedPartyExpense.ledgerPartyId) 'New names create one dynamic party and empty names stay company-paid/unlinked'
+    $vendorLedger=Api "reimbursement-party-ledger?partyId=$($vendorExpense.ledgerPartyId)&projectId=$($reimbursementProject.id)&fromDate=2026-12-01&toDate=2026-12-31"
+    $dynamicLedger=Api "reimbursement-party-ledger?partyId=$($dynamicExpense.ledgerPartyId)&projectId=$($reimbursementProject.id)&fromDate=2026-12-01&toDate=2026-12-31"
+    Assert ($vendorLedger.items.Count -eq 2 -and $vendorLedger.totalSpent -eq 100 -and $dynamicLedger.items.Count -eq 2 -and $dynamicLedger.totalSpent -eq 50) 'Generic party spending ledgers aggregate linked expenses without transfer calculations'
     $transferPdf=MultipartApi $webSession "reimbursement-transfers/$($transfer.id)/attachment" $pdfReceiptBytes 'transfer-proof.pdf' 'application/pdf'
     $transferJpg=MultipartApi $webSession "reimbursement-transfers/$($transfer.id)/attachment" ([byte[]](0xFF,0xD8,0xFF,0xD9)) 'transfer-proof.jpg' 'image/jpeg'
     $transferPng=MultipartApi $webSession "reimbursement-transfers/$($transfer.id)/attachment" ([byte[]](0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A)) 'transfer-proof.png' 'image/png'
