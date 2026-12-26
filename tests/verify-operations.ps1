@@ -238,6 +238,8 @@ try {
     $vendorLedger=Api "reimbursement-party-ledger?partyId=$($vendorExpense.ledgerPartyId)&projectId=$($reimbursementProject.id)&fromDate=2026-12-01&toDate=2026-12-31"
     $dynamicLedger=Api "reimbursement-party-ledger?partyId=$($dynamicExpense.ledgerPartyId)&projectId=$($reimbursementProject.id)&fromDate=2026-12-01&toDate=2026-12-31"
     Assert ($vendorLedger.items.Count -eq 2 -and $vendorLedger.totalSpent -eq 100 -and $dynamicLedger.items.Count -eq 2 -and $dynamicLedger.totalSpent -eq 50) 'Generic party spending ledgers aggregate linked expenses without transfer calculations'
+    $employeePartyLedger=Api "reimbursement-party-ledger?partyId=$($employeePartySuggestion.id)&projectId=$($reimbursementProject.id)&fromDate=2026-12-01&toDate=2026-12-31"
+    Assert (@($employeePartyLedger.items | Where-Object entryType -eq 'COMPANY_TRANSFER').Count -eq 1 -and $employeePartyLedger.totalTransferred -eq 500 -and $employeePartyLedger.balance -eq -250 -and $employeePartyLedger.status -eq 'Company owes employee') 'Party ledger displays dated company transfers and applies the reimbursement balance rules'
     $transferPdf=MultipartApi $webSession "reimbursement-transfers/$($transfer.id)/attachment" $pdfReceiptBytes 'transfer-proof.pdf' 'application/pdf'
     $transferJpg=MultipartApi $webSession "reimbursement-transfers/$($transfer.id)/attachment" ([byte[]](0xFF,0xD8,0xFF,0xD9)) 'transfer-proof.jpg' 'image/jpeg'
     $transferPng=MultipartApi $webSession "reimbursement-transfers/$($transfer.id)/attachment" ([byte[]](0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A)) 'transfer-proof.png' 'image/png'

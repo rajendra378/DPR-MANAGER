@@ -18,7 +18,7 @@ public sealed class ReimbursementLedgerController(IReimbursementLedgerService se
     [HttpGet("reimbursement-party-ledger")]
     [RequireRole(AppRoles.Admin, AppRoles.Manager, AppRoles.Recorder, AppRoles.Viewer)]
     [EndpointSummary("List spending-only entries for one generic reimbursement party")]
-    public async Task<ActionResult<PartySpendingLedgerResponse>> PartyLedger(long partyId, DateOnly? fromDate, DateOnly? toDate, long? projectId, CancellationToken ct)
+    public async Task<ActionResult<PartySpendingLedgerResponse>> PartyLedger(long? partyId, DateOnly? fromDate, DateOnly? toDate, long? projectId, CancellationToken ct)
         => Ok(await service.PartySpending(partyId, fromDate, toDate, projectId, ct));
 
     [HttpGet("reimbursement-ledger")]

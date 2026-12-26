@@ -365,20 +365,24 @@ CREATE INDEX IF NOT EXISTS idx_expense_receipts_expense ON expense_receipts(expe
 
 CREATE TABLE IF NOT EXISTS reimbursement_transfers (
     transfer_id BIGSERIAL PRIMARY KEY,
-    person_id BIGINT NOT NULL REFERENCES persons(person_id) ON DELETE RESTRICT,
+    person_id BIGINT REFERENCES persons(person_id) ON DELETE RESTRICT,
+    party_id BIGINT REFERENCES reimbursement_parties(party_id) ON DELETE RESTRICT,
     project_id BIGINT REFERENCES projects(project_id) ON DELETE SET NULL,
     transfer_date DATE NOT NULL,
     amount NUMERIC(14,2) NOT NULL CHECK (amount > 0),
-    payment_mode VARCHAR(30) NOT NULL CHECK (payment_mode IN ('BANK_TRANSFER','NEFT','RTGS','UPI','CASH','OTHER')),
+    payment_mode VARCHAR(30) NOT NULL CHECK (payment_mode IN ('BANK_TRANSFER','NEFT','RTGS','UPI','CASH','CHECK','IMPS','OTHER')),
+    transaction_number VARCHAR(200),
     transaction_details VARCHAR(500),
     notes TEXT,
     created_by BIGINT NOT NULL REFERENCES users(user_id) ON DELETE RESTRICT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CHECK (person_id IS NOT NULL OR party_id IS NOT NULL)
 );
 CREATE INDEX IF NOT EXISTS idx_reimbursement_transfers_person ON reimbursement_transfers(person_id);
 CREATE INDEX IF NOT EXISTS idx_reimbursement_transfers_project ON reimbursement_transfers(project_id);
 CREATE INDEX IF NOT EXISTS idx_reimbursement_transfers_date ON reimbursement_transfers(transfer_date);
+CREATE INDEX IF NOT EXISTS idx_reimbursement_transfers_party ON reimbursement_transfers(party_id);
 
 CREATE TABLE IF NOT EXISTS reimbursement_attachments (
     attachment_id BIGSERIAL PRIMARY KEY,

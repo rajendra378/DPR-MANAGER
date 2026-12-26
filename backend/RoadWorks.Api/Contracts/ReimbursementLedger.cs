@@ -18,12 +18,14 @@ public sealed record ReimbursementTransferRequest(
     decimal Amount,
     string? PaymentMode,
     string? TransactionDetails = null,
-    string? Notes = null);
+    string? Notes = null,
+    long? PartyId = null,
+    string? TransactionNumber = null);
 
 /// <summary>Represents a saved company transfer without sensitive staff information.</summary>
 public sealed record ReimbursementTransferResponse(
     long Id,
-    long PersonId,
+    long? PersonId,
     string EmployeeName,
     long? ProjectId,
     string? ProjectName,
@@ -35,7 +37,12 @@ public sealed record ReimbursementTransferResponse(
     long CreatedBy,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
-    ReimbursementAttachmentResponse? Attachment = null);
+    ReimbursementAttachmentResponse? Attachment = null,
+    long? PartyId = null,
+    string? PartyName = null,
+    string? PartyType = null,
+    string? PartyRole = null,
+    string? TransactionNumber = null);
 
 /// <summary>A party suggestion for the Vendor / Payee / Employee expense combobox.</summary>
 public sealed record ReimbursementPartySuggestionResponse(long Id, string DisplayName, string PartyType);
@@ -43,16 +50,23 @@ public sealed record ReimbursementPartySuggestionResponse(long Id, string Displa
 /// <summary>One spending-only entry in a generic party ledger.</summary>
 public sealed record PartySpendingLedgerEntry(
     long? ExpenseId,
+    long? TransferId,
     long PartyId,
     DateOnly Date,
+    DateTimeOffset CreatedAt,
     string PartyName,
     string PartyType,
     long? ProjectId,
     string? ProjectName,
     string Description,
-    decimal Amount,
+    decimal EmployeeSpent,
+    decimal CompanyTransfer,
+    decimal RunningBalance,
+    string EntryType,
     string? PaymentMode,
-    string? ReceiptReference,
+    string? TransactionDetails,
+    string? TransactionNumber,
+    string Status,
     ReimbursementAttachmentResponse? Attachment = null,
     ExpenseReceiptResponse? Receipt = null);
 
@@ -62,7 +76,11 @@ public sealed record PartySpendingLedgerResponse(
     long? PartyId,
     string? PartyName,
     string? PartyType,
-    decimal TotalSpent);
+    decimal TotalSpent,
+    decimal TotalTransferred,
+    decimal Balance,
+    string Status,
+    string? PartyRole = null);
 
 /// <summary>One chronological employee-spent or company-transfer ledger entry.</summary>
 public sealed record ReimbursementLedgerEntry(
